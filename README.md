@@ -34,7 +34,7 @@ Pi loads extensions from source via jiti — **there is no build step and no cop
 ```bash
 npm install          # once (devDeps only)
 npm run check        # tsc --noEmit — run before committing
-npm run test         # vitest (no tests yet; --passWithNoTests)
+npm run test         # vitest unit tests over the extracted pure logic
 pi -e ./extensions/ui-changes    # try one extension without installing
 ```
 

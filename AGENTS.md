@@ -34,7 +34,7 @@ Three Pi extensions, each a self-contained package under `extensions/<name>/`. P
 
 ## Testing
 
-- Automated: `npm run check` (types). `npm run test` wired to vitest but no unit tests yet.
+- Automated: `npm run check` (types) and `npm run test` (vitest, unit tests over `extensions/ui-changes/src/lib/`: metrics, tool-format, tool-preview, text, chips).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 
