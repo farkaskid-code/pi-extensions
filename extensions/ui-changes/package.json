@@ -1,0 +1,14 @@
+{
+  "name": "pi-ui-changes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Compact OpenCode-style panel: activity divider, prompt, status row, and compact tool rows for the Pi TUI.",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}

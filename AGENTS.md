@@ -1,0 +1,43 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repo.
+
+## What this is
+
+Three Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
+
+## Rules
+
+1. **Never add a build/copy step.** Source in `extensions/<name>/src/index.ts` is what Pi loads.
+2. **Host packages are peer deps, not real deps.** `@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`, `@earendil-works/pi-ai`, `@earendil-works/pi-agent-core`, `typebox` are provided by the Pi host at runtime. Declare them as `"*"` peerDependencies only.
+3. **Verify with `npm run check`** after changes. It is the primary automated test.
+4. **Manual smoke test:** `pi -e ./extensions/<name>` runs one extension without installing. For guard/lsp-diag (non-TUI), `pi -e ./extensions/guard --print "..."` exercises them headless.
+5. **Versioning:** behavior changes bump `version` in the extension's `package.json` and add a `CHANGELOG.md` entry (format: `## x.y.z` or `## x.y.z - YYYY-MM-DD`).
+
+## Extension-specific notes
+
+### ui-changes
+- TUI-heavy: replaces editor/footer, renders tool rows, patches `Theme.prototype` for background overrides and a component prototype for thinking labels.
+- Monkey patches must stay **idempotent** — `/reload` re-runs the factory in the same process. Existing `__owner` guards are load-bearing.
+- Debug logging: `PI_UI_CHANGES_DEBUG=/path/to/file` (or `1` for temp dir) records swallowed render errors.
+- TUI rendering cannot be verified headless; after changes, run it interactively and look at the panel.
+
+### guard
+- Pure `tool_call` interception; zero tools, zero prompt tokens.
+- Matching is positional, not substring. Test rule changes with adversarial inputs (`bash -c "rm -rf x"` must be caught; `rg "rm -rf"` must not).
+- Must fail closed when no UI is available (headless/RPC).
+
+### lsp-diag
+- Spawns stdio LSP processes; lifecycle is lazy with eviction/backoff/idle-close.
+- Registers zero LLM tools. Changes to framing or process lifecycle are the risky area — test against a real language server, not mocks.
+
+## Testing
+
+- Automated: `npm run check` (types). `npm run test` wired to vitest but no unit tests yet.
+- When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
+- Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
+
+## Git
+
+- Default branch `main`. Commit messages: imperative, scoped (`ui-changes: ...`, `guard: ...`).
+- Pre-commit hook runs `npm run check`; bypass only with justification.

@@ -1,0 +1,56 @@
+# pi-extensions
+
+Personal [Pi](https://pi.dev) coding-agent extensions, developed here and installed into Pi from this repo.
+
+## Extensions
+
+| Package | What it does |
+|---|---|
+| `extensions/ui-changes` | Compact OpenCode-style TUI panel: activity divider, prompt, status row, compact tool rows, session metrics |
+| `extensions/guard` | Bash safety enforcement: hard blocks and interactive confirmation for risky commands |
+| `extensions/lsp-diag` | Runs language servers after write/edit tool calls; appends diagnostics to tool results |
+
+## Layout
+
+```
+pi-extensions/
+├── package.json          # dev-only root (typescript, vitest); no runtime deps
+├── tsconfig.json         # type-check config (no emit — Pi loads .ts via jiti)
+└── extensions/<name>/
+    ├── package.json      # Pi package manifest (pi.extensions -> src/index.ts)
+    ├── CHANGELOG.md      # shown by Pi on package updates
+    └── src/index.ts      # the extension (default-exports a factory)
+```
+
+## Development loop
+
+Pi loads extensions from source via jiti — **there is no build step and no copy step**. Edit source, then `/reload` in a running Pi session.
+
+```bash
+npm install          # once (devDeps only)
+npm run check        # tsc --noEmit — run before committing
+npm run test         # vitest (no tests yet; --passWithNoTests)
+pi -e ./extensions/ui-changes    # try one extension without installing
+```
+
+## Installation
+
+Each extension is installed independently from this repo path (personal scope):
+
+```bash
+pi install /home/farkaskid/Documents/development/pi-extensions/extensions/ui-changes
+pi install /home/farkaskid/Documents/development/pi-extensions/extensions/guard
+pi install /home/farkaskid/Documents/development/pi-extensions/extensions/lsp-diag
+```
+
+Manage with `pi list`, `pi remove <source>`, `pi config` (enable/disable per resource).
+
+## Conventions
+
+- Each `extensions/<name>/package.json` carries the Pi manifest; host packages (`@earendil-works/*`, `typebox`) are `peerDependencies` with `"*"` — never `dependencies`.
+- No bundler, no `dist/`. Source is the artifact.
+- Bump `version` + add a `CHANGELOG.md` entry in the same commit as any behavior change (Pi surfaces changelogs on update).
+- Run `npm run check` before committing (a git pre-commit hook enforces this).
+- Keep `src/index.ts` self-contained unless there's a clear reason to split; when splitting, keep pure logic importable without Pi side effects.
+
+Built and tested against Pi 1.10.0.

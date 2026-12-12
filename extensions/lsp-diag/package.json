@@ -1,0 +1,14 @@
+{
+  "name": "pi-lsp-diag",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs language servers over stdio after write/edit tool calls and appends diagnostics to the tool result.",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}
