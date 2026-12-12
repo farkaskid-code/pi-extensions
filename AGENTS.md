@@ -17,6 +17,7 @@ Three Pi extensions, each a self-contained package under `extensions/<name>/`. P
 ## Extension-specific notes
 
 ### ui-changes
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic), `src/components/` (TUI), `src/patches/` (prototype patches), `src/ui-state.ts`. Sibling imports use explicit `.ts` extensions.
 - TUI-heavy: replaces editor/footer, renders tool rows, patches `Theme.prototype` for background overrides and a component prototype for thinking labels.
 - Monkey patches must stay **idempotent** — `/reload` re-runs the factory in the same process. Existing `__owner` guards are load-bearing.
 - Debug logging: `PI_UI_CHANGES_DEBUG=/path/to/file` (or `1` for temp dir) records swallowed render errors.

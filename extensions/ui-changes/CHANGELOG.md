@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Internal refactor only; no behavior change. Split the ~1950-line `src/index.ts` into modules: `lib/` (debug, text, metrics, tool-format, tool-preview, tool-render, chips), `components/` (compact-row, ui-editor), `patches/` (theme-bg, thinking-label, owner), and `ui-state.ts`. `src/index.ts` is now wiring only.
+
 ## 0.1.0
 
 Initial import into the pi-extensions repo (moved from `~/.pi/agent/extensions/ui-changes.ts`).

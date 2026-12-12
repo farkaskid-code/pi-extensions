@@ -19,7 +19,12 @@ pi-extensions/
 └── extensions/<name>/
     ├── package.json      # Pi package manifest (pi.extensions -> src/index.ts)
     ├── CHANGELOG.md      # shown by Pi on package updates
-    └── src/index.ts      # the extension (default-exports a factory)
+    └── src/
+        ├── index.ts      # wiring only: event handlers, factory, load-time patches
+        ├── lib/          # pure logic (no Pi side effects on import)
+        ├── components/   # TUI components
+        ├── patches/      # prototype monkey-patches (idempotent, __owner-guarded)
+        └── ui-state.ts   # shared state types
 ```
 
 ## Development loop
@@ -51,6 +56,6 @@ Manage with `pi list`, `pi remove <source>`, `pi config` (enable/disable per res
 - No bundler, no `dist/`. Source is the artifact.
 - Bump `version` + add a `CHANGELOG.md` entry in the same commit as any behavior change (Pi surfaces changelogs on update).
 - Run `npm run check` before committing (a git pre-commit hook enforces this).
-- Keep `src/index.ts` self-contained unless there's a clear reason to split; when splitting, keep pure logic importable without Pi side effects.
+- Keep `src/index.ts` wiring-only; pure logic lives in `src/lib/` and must stay importable without Pi side effects (no prototype patches or env reads at module top level beyond documented constants). Sibling imports carry explicit `.ts` extensions (jiti + Pi example convention).
 
 Built and tested against Pi 1.10.0.
