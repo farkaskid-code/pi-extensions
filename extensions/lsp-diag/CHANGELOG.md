@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- Removed `"package.json"` from `rootMarkers` of the `tsc` and `typescript` rules. Subpackage `package.json` files without a `tsconfig.json` were trapping `typescript-language-server` in single-file inferred projects and breaking cross-file references. The pool already falls back to `.pi/lsp.json`, `.git`, and cwd.
+- Disabled `typescript-language-server`'s partialSemantic syntax server via `initializationOptions: { tsserver: { useSyntaxServer: "never" } }`. Without it, v6 routes initial hover/references requests to a partialSemantic server backed by an inferred single-file project, which answers `any` for cross-file types and misses cross-file references.
+- Fixed declaration tie-breaking in `resolveSymbolPosition`: `isDeclarationLine` now verifies the symbol is the identifier being declared (after a keyword, or method-style with `:` / `{` body), not just any line containing `const`/`function`. `const cfg = resolveOpts(opts)` no longer counts as a declaration of `resolveOpts`. Regex special characters in the symbol are escaped.
+- Capped `formatOutline` hierarchical nesting: only top-level symbols (depth 0) and direct children (depth 1) of container kinds (class, iface, enum, mod, ns, struct, obj — SymbolKind 2,3,5,10,11,19,23) are emitted. Function/method/constructor bodies and depth >= 2 are skipped. Truncation counts reflect only eligible structural symbols.
+
 ## 0.2.0
 
 - Added a second, independently toggleable extension (`src/nav.ts`) exposing one `lsp` tool: file symbol outline, go-to-definition, find-references, and hover type info.

@@ -31,6 +31,6 @@ export const BINARY_MISS_TTL_MS = 5000;
 
 /** Navigation queries are single-shot and fast; keep them well under the diagnostics timeout. */
 export const NAV_REQUEST_TIMEOUT_MS = 10_000;
-export const MAX_OUTLINE_SYMBOLS = 60;
+export const MAX_OUTLINE_SYMBOLS = 100;
 export const MAX_NAV_LOCATIONS = 40;
 export const MAX_HOVER_CHARS = 1_500;

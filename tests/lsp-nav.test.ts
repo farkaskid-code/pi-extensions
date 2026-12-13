@@ -129,6 +129,76 @@ describe("resolveSymbolPosition", () => {
 		expect(res.ok).toBe(true);
 		if (res.ok) expect(res.position.character).toBe(1);
 	});
+
+	// --- Bug 2: declaration tie-breaking must check the symbol is the declared identifier ---
+
+	it("does not treat a call-site as a declaration of the called function", () => {
+		// `resolveOpts` is called on line 1 but declared on line 2.
+		// The old code would match line 1 as a declaration because it contains `const`.
+		const text = [
+			"const cfg = resolveOpts(opts);", // line 1: call-site, NOT a declaration
+			"function resolveOpts(opts: Opts) {", // line 2: actual declaration
+		].join("\n");
+		const res = resolveSymbolPosition(text, "resolveOpts");
+		expect(res).toEqual({ ok: true, position: { line: 1, character: 9 }, matchedLine: 2 });
+	});
+
+	it("recognizes function declaration with the symbol as the declared name", () => {
+		const text = [
+			"const x = helper();", // line 1: call
+			"export function helper() {", // line 2: declaration
+		].join("\n");
+		const res = resolveSymbolPosition(text, "helper");
+		expect(res.ok).toBe(true);
+		if (res.ok) expect(res.matchedLine).toBe(2);
+	});
+
+	it("recognizes const/export const declaration", () => {
+		const text = [
+			"console.log(foo);", // line 1: usage
+			"export const foo = 42;", // line 2: declaration
+		].join("\n");
+		const res = resolveSymbolPosition(text, "foo");
+		expect(res.ok).toBe(true);
+		if (res.ok) expect(res.matchedLine).toBe(2);
+	});
+
+	it("recognizes class method declaration (symbol at start, followed by (): body)", () => {
+		const text = [
+			"class Widget {", // line 1
+			"  reset(): void {", // line 2: method declaration
+			"  }", // line 3
+			"}", // line 4
+			"widget.reset();", // line 5: call-site
+		].join("\n");
+		const res = resolveSymbolPosition(text, "reset");
+		// Line 2 is the method declaration (matches method pattern), line 5 is a call.
+		// Only line 2 counts as a declaration → unique.
+		expect(res.ok).toBe(true);
+		if (res.ok) expect(res.matchedLine).toBe(2);
+	});
+
+	it("does not treat a line starting with the symbol as a declaration when it ends with ; (call)", () => {
+		// `foo(1);` at start of line looks like a method but ends with `;`, not `:` or `{`.
+		const text = [
+			"foo(1);", // line 1: call statement
+			"const foo = () => {};", // line 2: actual declaration
+		].join("\n");
+		const res = resolveSymbolPosition(text, "foo");
+		expect(res.ok).toBe(true);
+		if (res.ok) expect(res.matchedLine).toBe(2);
+	});
+
+	it("escapes regex special characters in the symbol name", () => {
+		// Symbol with regex metacharacters must not break the declaration check.
+		const text = [
+			"useMy$foo();", // line 1: call
+			"function my$foo() {", // line 2: declaration
+		].join("\n");
+		const res = resolveSymbolPosition(text, "my$foo");
+		expect(res.ok).toBe(true);
+		if (res.ok) expect(res.matchedLine).toBe(2);
+	});
 });
 
 describe("symbolKindLabel", () => {
@@ -228,15 +298,74 @@ describe("formatOutline", () => {
 		);
 	});
 
-	it("counts nested children toward the truncation cap", () => {
+	it("counts nested children of container kinds toward the truncation cap", () => {
 		const symbols = [
 			documentSymbol({
-				name: "parent",
+				name: "Widget",
+				kind: 5, // class — container
 				children: [documentSymbol({ name: "c1" }), documentSymbol({ name: "c2" })],
 			}),
 		];
 		expect(formatOutline(symbols, "a.ts", 2)).toBe(
-			["fn parent [1]", "  fn c1 [1]", "... and 1 more symbols"].join("\n"),
+			["class Widget [1]", "  fn c1 [1]", "... and 1 more symbols"].join("\n"),
+		);
+	});
+
+	it("skips children of non-container symbols (fn/method/ctor) and depth >= 2", () => {
+		// A fn at depth 0 has children that are local bodies — not emitted.
+		// A class at depth 0 emits its direct children at depth 1, but NOT grandchildren.
+		const symbols = [
+			documentSymbol({
+				name: "topFn",
+				kind: 12, // fn — not a container
+				children: [
+					documentSymbol({ name: "local1" }),
+					documentSymbol({ name: "local2" }),
+				],
+			}),
+			documentSymbol({
+				name: "Cls",
+				kind: 5, // class — container
+				children: [
+					documentSymbol({
+						name: "method",
+						kind: 6,
+						children: [documentSymbol({ name: "deepLocal" })],
+					}),
+				],
+			}),
+		];
+		// Eligible: topFn (depth 0) + Cls (depth 0) + method (depth 1, child of container).
+		// NOT eligible: local1, local2 (children of fn), deepLocal (depth 2).
+		// total = 3, lines emitted = 3, remaining = 0.
+		expect(formatOutline(symbols, "a.ts")).toBe(
+			["fn topFn [1]", "class Cls [1]", "  method method [1]"].join("\n"),
+		);
+	});
+
+	it("truncation count reflects only eligible structural symbols", () => {
+		// 2 top-level classes, each with 2 children = 6 eligible.
+		// maxSymbols=3 → emit 3, remaining = 3.
+		const symbols = [
+			documentSymbol({
+				name: "A",
+				kind: 5,
+				children: [
+					documentSymbol({ name: "a1" }),
+					documentSymbol({ name: "a2" }),
+			],
+		}),
+			documentSymbol({
+				name: "B",
+				kind: 11, // iface
+				children: [
+					documentSymbol({ name: "b1" }),
+					documentSymbol({ name: "b2" }),
+			],
+		}),
+		];
+		expect(formatOutline(symbols, "a.ts", 3)).toBe(
+			["class A [1]", "  fn a1 [1]", "  fn a2 [1]", "... and 3 more symbols"].join("\n"),
 		);
 	});
 

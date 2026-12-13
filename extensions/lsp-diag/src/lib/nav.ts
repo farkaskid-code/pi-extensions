@@ -23,12 +23,37 @@ import { MAX_HOVER_CHARS, MAX_NAV_LOCATIONS, MAX_OUTLINE_SYMBOLS } from "./limit
 /** Identifier characters; a match bounded by these is a whole-identifier hit. */
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
 
+/** Escape regex special characters in a symbol name for safe interpolation. */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
- * Lines that look like declarations. Used only to break ties when a symbol
- * appears on several lines and no `line` hint was given.
+ * True when `symbol` is the identifier being declared on `line`.
+ *
+ * Checks that the symbol appears in a declaration-name position — right after
+ * a declaration keyword (with optional modifiers), or at the start of the line
+ * followed by `(` with a type annotation or body (`:` or `{`) after the
+ * parameter list (class method style). This avoids false positives like
+ * `const cfg = resolveOpts(opts)` matching as a declaration of `resolveOpts`.
  */
-const DECLARATION =
-  /\b(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:class|function|interface|type|enum|const|let|var|def|fn|struct|trait|impl)\b/;
+function isDeclarationLine(line: string, symbol: string): boolean {
+  const esc = escapeRegExp(symbol);
+  // Keyword-based declaration: export/abstract/async/static + keyword + symbol
+  const keywordPattern = new RegExp(
+    `(?:export\\s+)?(?:default\\s+)?(?:abstract\\s+)?(?:async\\s+)?(?:static\\s+)?` +
+      `\\b(?:class|interface|type|enum|function|def|fn|struct|trait|impl|const|let|var)\\s+${esc}\\b`,
+  );
+  if (keywordPattern.test(line)) return true;
+  // Method/property style: optional modifiers, symbol at start of line,
+  // followed by `(params)` then `:` (return type) or `{` (body) — not `;` (call).
+  const methodPattern = new RegExp(
+    `^\\s*(?:async\\s+|static\\s+|get\\s+|set\\s+|public\\s+|private\\s+|protected\\s+|readonly\\s+)?` +
+      `${esc}\\s*(?:<[^>]*>)?\\s*\\([^)]*\\)\\s*[:{]`,
+  );
+  if (methodPattern.test(line)) return true;
+  return false;
+}
 
 export type SymbolResolution =
   | { ok: true; position: Position; matchedLine: number }
@@ -60,11 +85,6 @@ function columnOf(line: string, symbol: string): number | undefined {
     idx = line.indexOf(symbol, idx + 1);
   }
   return fallback;
-}
-
-/** True when a line reads as a declaration (used for ambiguous-symbol ties). */
-function isDeclarationLine(line: string): boolean {
-  return DECLARATION.test(line);
 }
 
 /**
@@ -148,7 +168,7 @@ export function resolveSymbolPosition(
     };
   }
 
-  const declarations = candidates.filter((line1) => isDeclarationLine(lines[line1 - 1]));
+  const declarations = candidates.filter((line1) => isDeclarationLine(lines[line1 - 1], symbol));
   if (declarations.length === 1) {
     const line1 = declarations[0];
     return {
@@ -206,10 +226,21 @@ function isDocumentSymbol(sym: DocumentSymbol | SymbolInformation): sym is Docum
 }
 
 /**
+ * SymbolKinds that act as containers whose direct children are worth showing
+ * in an outline: module (2), namespace (3), class (5), enum (10), interface
+ * (11), object (19), struct (23). Children of function/method/constructor
+ * symbols are local bodies — skipped to keep the outline structural.
+ */
+const CONTAINER_KINDS = new Set([2, 3, 5, 10, 11, 19, 23]);
+
+/**
  * Outline for `textDocument/documentSymbol` results. Hierarchical
- * `DocumentSymbol[]` is walked in source order with 2-space indent per level;
- * flat `SymbolInformation[]` is sorted by position. Output is capped at
- * `maxSymbols`.
+ * `DocumentSymbol[]` emits top-level symbols at depth 0 and their direct
+ * children at depth 1 only when the parent is a container kind (class, iface,
+ * enum, mod, ns, struct, obj). Function/method/constructor bodies and depth >= 2
+ * are skipped. Flat `SymbolInformation[]` is sorted by position. Output is
+ * capped at `maxSymbols`; the truncation count reflects only eligible
+ * structural symbols.
  */
 export function formatOutline(
   symbols: Array<DocumentSymbol | SymbolInformation>,
@@ -225,48 +256,58 @@ export function formatOutline(
     else flat.push(sym);
   }
 
-  let total = flat.length;
-  const countNested = (list: DocumentSymbol[]): void => {
+  /** Count only structural symbols eligible for emission. */
+  const countEligible = (list: DocumentSymbol[]): number => {
+    let count = 0;
     for (const sym of list) {
-      total += 1;
-      if (sym.children && sym.children.length > 0) countNested(sym.children);
+      count += 1;
+      if (CONTAINER_KINDS.has(sym.kind) && sym.children) {
+        count += sym.children.length;
+      }
     }
+    return count;
   };
-  countNested(hierarchical);
 
   const lines: string[] = [];
-  const emitDocument = (sym: DocumentSymbol, depth: number): void => {
-    if (lines.length >= maxSymbols) return;
+  const formatLine = (sym: DocumentSymbol, depth: number): string => {
     const startLine = (sym.range?.start?.line ?? 0) + 1;
     const endLine = (sym.range?.end?.line ?? sym.range?.start?.line ?? 0) + 1;
     const span = startLine === endLine ? `[${startLine}]` : `[${startLine}-${endLine}]`;
     const detail = sym.detail ? ` (${sanitize(sym.detail)})` : "";
-    lines.push(`${"  ".repeat(depth)}${symbolKindLabel(sym.kind)} ${sanitize(sym.name)}${detail} ${span}`);
-    for (const child of sym.children ?? []) {
-      if (lines.length >= maxSymbols) return;
-      emitDocument(child, depth + 1);
-    }
+    return `${"  ".repeat(depth)}${symbolKindLabel(sym.kind)} ${sanitize(sym.name)}${detail} ${span}`;
   };
 
   if (hierarchical.length > 0) {
     for (const sym of hierarchical) {
       if (lines.length >= maxSymbols) break;
-      emitDocument(sym, 0);
+      lines.push(formatLine(sym, 0));
+      // Emit direct children only when the parent is a container kind.
+      if (CONTAINER_KINDS.has(sym.kind) && sym.children) {
+        for (const child of sym.children) {
+          if (lines.length >= maxSymbols) break;
+          lines.push(formatLine(child, 1));
+          // Do NOT descend into children of children (depth >= 2).
+        }
+      }
     }
-  } else if (flat.length > 0) {
-    flat.sort(
-      (a, b) =>
-        (a.location?.range?.start?.line ?? 0) - (b.location?.range?.start?.line ?? 0) ||
-        (a.location?.range?.start?.character ?? 0) - (b.location?.range?.start?.character ?? 0),
-    );
-    for (const sym of flat) {
-      if (lines.length >= maxSymbols) break;
-      const line1 = (sym.location?.range?.start?.line ?? 0) + 1;
-      lines.push(`${symbolKindLabel(sym.kind)} ${sanitize(sym.name)} [${line1}]`);
-    }
+    const total = countEligible(hierarchical);
+    const remaining = total - lines.length;
+    if (remaining > 0) lines.push(`... and ${remaining} more symbols`);
+    return lines.join("\n");
   }
 
-  const remaining = total - lines.length;
+  // Flat SymbolInformation path.
+  flat.sort(
+    (a, b) =>
+      (a.location?.range?.start?.line ?? 0) - (b.location?.range?.start?.line ?? 0) ||
+      (a.location?.range?.start?.character ?? 0) - (b.location?.range?.start?.character ?? 0),
+  );
+  for (const sym of flat) {
+    if (lines.length >= maxSymbols) break;
+    const line1 = (sym.location?.range?.start?.line ?? 0) + 1;
+    lines.push(`${symbolKindLabel(sym.kind)} ${sanitize(sym.name)} [${line1}]`);
+  }
+  const remaining = flat.length - lines.length;
   if (remaining > 0) lines.push(`... and ${remaining} more symbols`);
   return lines.join("\n");
 }

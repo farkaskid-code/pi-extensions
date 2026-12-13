@@ -136,7 +136,6 @@ export const BUILTIN_RULES: ServerRule[] = [
       "bun.lock",
       "tsconfig.json",
       "jsconfig.json",
-      "package.json",
     ],
     languageIdFor: (ext) => TS_LANGUAGE_IDS[ext] ?? "typescript",
     // TypeScript 7 reports per-file diagnostics only via pull; its push channel
@@ -152,8 +151,12 @@ export const BUILTIN_RULES: ServerRule[] = [
     extensions: TS_EXTENSIONS,
     binaries: ["typescript-language-server"],
     args: ["--stdio"],
-    rootMarkers: ["tsconfig.json", "jsconfig.json", "package.json"],
+    rootMarkers: ["tsconfig.json", "jsconfig.json"],
     languageIdFor: (ext) => TS_LANGUAGE_IDS[ext] ?? "typescript",
+    // typescript-language-server v6 routes initial hover/references requests to
+    // a partialSemantic syntax server backed by an inferred single-file project,
+    // which answers 'any' for cross-file types and misses cross-file references.
+    initializationOptions: { tsserver: { useSyntaxServer: "never" } },
   },
   {
     ...RULE_DEFAULTS,
