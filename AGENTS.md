@@ -32,7 +32,8 @@ Three Pi extensions, each a self-contained package under `extensions/<name>/`. P
 
 ### lsp-diag
 - Spawns stdio LSP processes; lifecycle is lazy with eviction/backoff/idle-close.
-- Registers zero LLM tools. Changes to framing or process lifecycle are the risky area — test against a real language server, not mocks.
+- Two independently toggleable extensions share one process pool via `src/pool.ts` (anchored on `globalThis` with `Symbol.for("pi-lsp-diag.pool.v1")`): `src/index.ts` (diagnostics, zero LLM tools) and `src/nav.ts` (one `lsp` tool: outline/definition/references/hover). The pool shuts its processes down only when the last holder releases it.
+- Pure nav logic (symbol lookup, outline/location/hover formatting) lives in `src/lib/nav.ts` and is unit-tested; changes to framing or process lifecycle are the risky area — test against a real language server, not mocks.
 
 ## Testing
 

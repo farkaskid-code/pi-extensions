@@ -13,8 +13,21 @@ import { basename } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { LspFrameParser } from "./lib/frame.ts";
-import type { LspDiagnostic } from "./lib/lsp-types.ts";
-import { MAX_OPEN_DOCUMENTS, MAX_STDERR_BYTES, SHUTDOWN_GRACE_MS } from "./lib/limits.ts";
+import type {
+  DocumentSymbol,
+  HoverResult,
+  Location,
+  LocationLink,
+  LspDiagnostic,
+  Position,
+  SymbolInformation,
+} from "./lib/lsp-types.ts";
+import {
+  MAX_OPEN_DOCUMENTS,
+  MAX_STDERR_BYTES,
+  NAV_REQUEST_TIMEOUT_MS,
+  SHUTDOWN_GRACE_MS,
+} from "./lib/limits.ts";
 
 interface PublishedDiagnostics {
   diagnostics: LspDiagnostic[];
@@ -76,6 +89,8 @@ export class LspClient {
   private diagnosticsByUri = new Map<string, PublishedDiagnostics>();
   private docVersions = new Map<string, number>();
   private docGenerations = new Map<string, number>();
+  /** Last text synced to each open document, to skip redundant `didChange`. */
+  private syncedText = new Map<string, string>();
   private waiters = new Map<string, Set<DiagWaiter>>();
   private pullControllers = new Map<string, AbortController>();
   private initPromise: Promise<void> | undefined;
@@ -451,6 +466,11 @@ export class LspClient {
                 // Some servers (notably typescript-language-server) only publish
                 // diagnostics when the client advertises support for them.
                 publishDiagnostics: { relatedInformation: true, versionSupport: true },
+                // Navigation capabilities shared with the `nav` extension.
+                documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+                definition: { linkSupport: true },
+                references: {},
+                hover: { contentFormat: ["markdown", "plaintext"] },
                 // LSP 3.17 pull diagnostics, used by TypeScript 7's native server.
                 ...(this.diagnosticsMode === "pull"
                   ? { diagnostic: { dynamicRegistration: true, relatedDocumentSupport: true } }
@@ -495,6 +515,7 @@ export class LspClient {
     const generation = (this.docGenerations.get(uri) ?? 0) + 1;
     this.docGenerations.set(uri, generation);
     this.diagnosticsByUri.delete(uri);
+    this.syncedText.set(uri, text);
     this.notify("textDocument/didOpen", {
       textDocument: { uri, languageId, version: 1, text },
     });
@@ -511,6 +532,7 @@ export class LspClient {
     const generation = (this.docGenerations.get(uri) ?? 0) + 1;
     this.docGenerations.set(uri, generation);
     this.diagnosticsByUri.delete(uri);
+    this.syncedText.set(uri, text);
     this.notify("textDocument/didChange", {
       textDocument: { uri, version },
       contentChanges: [{ text }],
@@ -525,6 +547,7 @@ export class LspClient {
     this.docVersions.delete(uri);
     this.docGenerations.delete(uri);
     this.diagnosticsByUri.delete(uri);
+    this.syncedText.delete(uri);
     this.resolveAllWaiters(uri, []);
     this.notify("textDocument/didClose", { textDocument: { uri } });
   }
@@ -539,6 +562,67 @@ export class LspClient {
   /** True when the document has already been opened to this LSP. */
   hasDocument(uri: string): boolean {
     return this.docVersions.has(uri);
+  }
+
+  /** The text most recently sent to this LSP for `uri`, if any. */
+  getSyncedText(uri: string): string | undefined {
+    return this.syncedText.get(uri);
+  }
+
+  /** Symbol outline for a document (`textDocument/documentSymbol`). */
+  async documentSymbols(
+    uri: string,
+    signal?: AbortSignal,
+  ): Promise<Array<DocumentSymbol | SymbolInformation>> {
+    const res = await this.request(
+      "textDocument/documentSymbol",
+      { textDocument: { uri } },
+      NAV_REQUEST_TIMEOUT_MS,
+      signal,
+    );
+    return Array.isArray(res) ? (res as Array<DocumentSymbol | SymbolInformation>) : [];
+  }
+
+  /** Go-to-definition (`textDocument/definition`). */
+  async definition(
+    uri: string,
+    position: Position,
+    signal?: AbortSignal,
+  ): Promise<Location | Location[] | LocationLink[] | null> {
+    const res = await this.request(
+      "textDocument/definition",
+      { textDocument: { uri }, position },
+      NAV_REQUEST_TIMEOUT_MS,
+      signal,
+    );
+    return (res as Location | Location[] | LocationLink[] | null) ?? null;
+  }
+
+  /** Find references (`textDocument/references`). */
+  async references(
+    uri: string,
+    position: Position,
+    includeDeclaration = true,
+    signal?: AbortSignal,
+  ): Promise<Location[] | null> {
+    const res = await this.request(
+      "textDocument/references",
+      { textDocument: { uri }, position, context: { includeDeclaration } },
+      NAV_REQUEST_TIMEOUT_MS,
+      signal,
+    );
+    return Array.isArray(res) ? (res as Location[]) : null;
+  }
+
+  /** Hover type info (`textDocument/hover`). */
+  async hover(uri: string, position: Position, signal?: AbortSignal): Promise<HoverResult | null> {
+    const res = await this.request(
+      "textDocument/hover",
+      { textDocument: { uri }, position },
+      NAV_REQUEST_TIMEOUT_MS,
+      signal,
+    );
+    return (res as HoverResult | null) ?? null;
   }
 
   /** True when the server published diagnostics for this generation. */
@@ -644,6 +728,7 @@ export class LspClient {
     this.diagnosticsByUri.clear();
     this.docVersions.clear();
     this.docGenerations.clear();
+    this.syncedText.clear();
     this.waiters.clear();
     this.frames.reset();
   }

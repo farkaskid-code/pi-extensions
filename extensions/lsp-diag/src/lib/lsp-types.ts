@@ -17,3 +17,45 @@ export interface LspDiagnostic {
   code?: string | number | { value?: string | number };
   source?: string;
 }
+
+/** Navigation wire types (`documentSymbol`, `definition`, `references`, `hover`). */
+
+export interface Location {
+  uri: string;
+  range: Range;
+}
+
+export interface LocationLink {
+  originSelectionRange?: Range;
+  targetUri: string;
+  targetRange: Range;
+  targetSelectionRange?: Range;
+}
+
+export interface DocumentSymbol {
+  name: string;
+  detail?: string;
+  kind: number;
+  range: Range;
+  selectionRange: Range;
+  children?: DocumentSymbol[];
+}
+
+export interface SymbolInformation {
+  name: string;
+  kind: number;
+  location: Location;
+  containerName?: string;
+}
+
+export interface MarkupContent {
+  kind: string;
+  value: string;
+}
+
+export type MarkedString = string | { language: string; value: string };
+
+export interface HoverResult {
+  contents: MarkupContent | MarkedString | Array<MarkupContent | MarkedString>;
+  range?: Range;
+}

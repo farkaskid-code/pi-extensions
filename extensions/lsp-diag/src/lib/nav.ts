@@ -1,0 +1,400 @@
+/**
+ * Semantic navigation helpers: symbol lookup in file text, and formatting of
+ * `documentSymbol` / `definition` / `references` / `hover` results into
+ * compact tool output. Pure module — no Pi imports — so vitest can cover it
+ * directly.
+ */
+
+import { isAbsolute, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  DocumentSymbol,
+  HoverResult,
+  Location,
+  LocationLink,
+  MarkedString,
+  MarkupContent,
+  Position,
+  SymbolInformation,
+} from "./lsp-types.ts";
+import { sanitize, shortPath } from "./format.ts";
+import { MAX_HOVER_CHARS, MAX_NAV_LOCATIONS, MAX_OUTLINE_SYMBOLS } from "./limits.ts";
+
+/** Identifier characters; a match bounded by these is a whole-identifier hit. */
+const IDENT_CHAR = /[A-Za-z0-9_$]/;
+
+/**
+ * Lines that look like declarations. Used only to break ties when a symbol
+ * appears on several lines and no `line` hint was given.
+ */
+const DECLARATION =
+  /\b(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:class|function|interface|type|enum|const|let|var|def|fn|struct|trait|impl)\b/;
+
+export type SymbolResolution =
+  | { ok: true; position: Position; matchedLine: number }
+  | { ok: false; error: string };
+
+/**
+ * Column of `symbol` within one line, or undefined. Prefers a match whose
+ * neighbours are not identifier characters (so `foo` does not match inside
+ * `xfobar`), falling back to the first plain substring match. Indices are
+ * UTF-16 code-unit offsets, which is what LSP `Position.character` uses.
+ */
+function columnOf(line: string, symbol: string): number | undefined {
+  if (!symbol) return undefined;
+  const first = symbol[0] ?? "";
+  const last = symbol[symbol.length - 1] ?? "";
+  if (!IDENT_CHAR.test(first) && !IDENT_CHAR.test(last)) {
+    const idx = line.indexOf(symbol);
+    return idx >= 0 ? idx : undefined;
+  }
+  let fallback: number | undefined;
+  let idx = line.indexOf(symbol);
+  while (idx >= 0) {
+    const before = idx > 0 ? line[idx - 1] : "";
+    const after = idx + symbol.length < line.length ? line[idx + symbol.length] : "";
+    if ((!before || !IDENT_CHAR.test(before)) && (!after || !IDENT_CHAR.test(after))) {
+      return idx;
+    }
+    if (fallback === undefined) fallback = idx;
+    idx = line.indexOf(symbol, idx + 1);
+  }
+  return fallback;
+}
+
+/** True when a line reads as a declaration (used for ambiguous-symbol ties). */
+function isDeclarationLine(line: string): boolean {
+  return DECLARATION.test(line);
+}
+
+/**
+ * Resolve `symbol` to a 0-indexed LSP position in `text`. With a `line` hint
+ * (1-indexed), that line is checked first, then neighbouring lines by growing
+ * distance (+1, -1, +2, -2, +3, -3). Without a hint the whole file is scanned;
+ * a unique declaration wins, anything else ambiguous is reported as an error.
+ */
+export function resolveSymbolPosition(
+  text: string,
+  symbol: string,
+  line?: number,
+): SymbolResolution {
+  if (typeof symbol !== "string" || symbol.length === 0) {
+    return { ok: false, error: "Symbol name is required." };
+  }
+  if (typeof text !== "string") {
+    return { ok: false, error: "File content is unavailable." };
+  }
+  const lines = text.split(/\r?\n/);
+
+  if (line !== undefined) {
+    if (!Number.isInteger(line) || line < 1 || line > lines.length) {
+      return {
+        ok: false,
+        error: `Line ${line} is out of range (file has ${lines.length} line${lines.length === 1 ? "" : "s"}).`,
+      };
+    }
+    const offsets = [0, 1, -1, 2, -2, 3, -3];
+    for (const offset of offsets) {
+      const candidate = line + offset;
+      if (candidate < 1 || candidate > lines.length) continue;
+      const column = columnOf(lines[candidate - 1], symbol);
+      if (column !== undefined) {
+        return {
+          ok: true,
+          position: { line: candidate - 1, character: column },
+          matchedLine: candidate,
+        };
+      }
+    }
+    return { ok: false, error: `Symbol "${symbol}" not found near line ${line}` };
+  }
+
+  const boundaryLines: number[] = [];
+  const plainLines: number[] = [];
+  lines.forEach((text2, index) => {
+    const first = symbol[0] ?? "";
+    const last = symbol[symbol.length - 1] ?? "";
+    const needsBoundary = IDENT_CHAR.test(first) || IDENT_CHAR.test(last);
+    if (!text2.includes(symbol)) return;
+    if (!needsBoundary) {
+      plainLines.push(index + 1);
+      return;
+    }
+    // A boundary match exists on this line iff `columnOf` finds one that is
+    // not merely the fallback substring hit.
+    let idx = text2.indexOf(symbol);
+    while (idx >= 0) {
+      const before = idx > 0 ? text2[idx - 1] : "";
+      const after = idx + symbol.length < text2.length ? text2[idx + symbol.length] : "";
+      if ((!before || !IDENT_CHAR.test(before)) && (!after || !IDENT_CHAR.test(after))) {
+        boundaryLines.push(index + 1);
+        return;
+      }
+      idx = text2.indexOf(symbol, idx + 1);
+    }
+    plainLines.push(index + 1);
+  });
+
+  const candidates = boundaryLines.length > 0 ? boundaryLines : plainLines;
+  if (candidates.length === 0) {
+    return { ok: false, error: `Symbol "${symbol}" not found in file` };
+  }
+  if (candidates.length === 1) {
+    const line1 = candidates[0];
+    return {
+      ok: true,
+      position: { line: line1 - 1, character: columnOf(lines[line1 - 1], symbol) ?? 0 },
+      matchedLine: line1,
+    };
+  }
+
+  const declarations = candidates.filter((line1) => isDeclarationLine(lines[line1 - 1]));
+  if (declarations.length === 1) {
+    const line1 = declarations[0];
+    return {
+      ok: true,
+      position: { line: line1 - 1, character: columnOf(lines[line1 - 1], symbol) ?? 0 },
+      matchedLine: line1,
+    };
+  }
+
+  const shown = candidates.slice(0, 5).join(", ");
+  const extra = candidates.length - 5;
+  const more = extra > 0 ? `, and ${extra} more` : "";
+  return {
+    ok: false,
+    error: `Symbol "${symbol}" appears on multiple lines (${shown}${more}); pass \`line\` to disambiguate.`,
+  };
+}
+
+/** Compact human labels for LSP SymbolKind (1..26). */
+const SYMBOL_KIND_LABELS: Record<number, string> = {
+  1: "file",
+  2: "mod",
+  3: "ns",
+  4: "pkg",
+  5: "class",
+  6: "method",
+  7: "prop",
+  8: "field",
+  9: "ctor",
+  10: "enum",
+  11: "iface",
+  12: "fn",
+  13: "var",
+  14: "const",
+  15: "str",
+  16: "num",
+  17: "bool",
+  18: "arr",
+  19: "obj",
+  20: "key",
+  21: "null",
+  22: "enumVal",
+  23: "struct",
+  24: "event",
+  25: "op",
+  26: "typeParam",
+};
+
+export function symbolKindLabel(kind: number): string {
+  return SYMBOL_KIND_LABELS[kind] ?? "sym";
+}
+
+function isDocumentSymbol(sym: DocumentSymbol | SymbolInformation): sym is DocumentSymbol {
+  return "selectionRange" in sym && !!sym.selectionRange;
+}
+
+/**
+ * Outline for `textDocument/documentSymbol` results. Hierarchical
+ * `DocumentSymbol[]` is walked in source order with 2-space indent per level;
+ * flat `SymbolInformation[]` is sorted by position. Output is capped at
+ * `maxSymbols`.
+ */
+export function formatOutline(
+  symbols: Array<DocumentSymbol | SymbolInformation>,
+  filePath: string,
+  maxSymbols: number = MAX_OUTLINE_SYMBOLS,
+): string {
+  if (!Array.isArray(symbols) || symbols.length === 0) return `No symbols found in ${filePath}`;
+
+  const hierarchical: DocumentSymbol[] = [];
+  const flat: SymbolInformation[] = [];
+  for (const sym of symbols) {
+    if (isDocumentSymbol(sym)) hierarchical.push(sym);
+    else flat.push(sym);
+  }
+
+  let total = flat.length;
+  const countNested = (list: DocumentSymbol[]): void => {
+    for (const sym of list) {
+      total += 1;
+      if (sym.children && sym.children.length > 0) countNested(sym.children);
+    }
+  };
+  countNested(hierarchical);
+
+  const lines: string[] = [];
+  const emitDocument = (sym: DocumentSymbol, depth: number): void => {
+    if (lines.length >= maxSymbols) return;
+    const startLine = (sym.range?.start?.line ?? 0) + 1;
+    const endLine = (sym.range?.end?.line ?? sym.range?.start?.line ?? 0) + 1;
+    const span = startLine === endLine ? `[${startLine}]` : `[${startLine}-${endLine}]`;
+    const detail = sym.detail ? ` (${sanitize(sym.detail)})` : "";
+    lines.push(`${"  ".repeat(depth)}${symbolKindLabel(sym.kind)} ${sanitize(sym.name)}${detail} ${span}`);
+    for (const child of sym.children ?? []) {
+      if (lines.length >= maxSymbols) return;
+      emitDocument(child, depth + 1);
+    }
+  };
+
+  if (hierarchical.length > 0) {
+    for (const sym of hierarchical) {
+      if (lines.length >= maxSymbols) break;
+      emitDocument(sym, 0);
+    }
+  } else if (flat.length > 0) {
+    flat.sort(
+      (a, b) =>
+        (a.location?.range?.start?.line ?? 0) - (b.location?.range?.start?.line ?? 0) ||
+        (a.location?.range?.start?.character ?? 0) - (b.location?.range?.start?.character ?? 0),
+    );
+    for (const sym of flat) {
+      if (lines.length >= maxSymbols) break;
+      const line1 = (sym.location?.range?.start?.line ?? 0) + 1;
+      lines.push(`${symbolKindLabel(sym.kind)} ${sanitize(sym.name)} [${line1}]`);
+    }
+  }
+
+  const remaining = total - lines.length;
+  if (remaining > 0) lines.push(`... and ${remaining} more symbols`);
+  return lines.join("\n");
+}
+
+/**
+ * Normalize the heterogeneous `definition` response (single `Location`,
+ * `Location[]`, or `LocationLink[]`) into a flat `Location[]`.
+ */
+export function normalizeLocations(
+  raw: Location | Location[] | LocationLink[] | null | undefined,
+): Location[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    const out: Location[] = [];
+    for (const entry of raw) {
+      if (!entry || typeof entry !== "object") continue;
+      if ("targetUri" in entry) {
+        const link = entry as LocationLink;
+        out.push({ uri: link.targetUri, range: link.targetSelectionRange ?? link.targetRange });
+      } else if ("uri" in entry && "range" in entry) {
+        out.push(entry as Location);
+      }
+    }
+    return out;
+  }
+  const single = raw as Location;
+  if (!single || typeof single !== "object" || !("uri" in single) || !("range" in single)) {
+    return [];
+  }
+  return [single];
+}
+
+function displayPath(absPath: string, cwd: string): string {
+  const rel = relative(cwd, absPath);
+  if (rel && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+  return shortPath(absPath);
+}
+
+/**
+ * Format definition/reference locations: deduplicated, sorted, path relative
+ * to `cwd` when inside it, optional one-line preview per location.
+ */
+export function formatLocations(
+  raw: Location | Location[] | LocationLink[] | null | undefined,
+  cwd: string,
+  options?: { maxLocations?: number; readLine?: (absPath: string, line0: number) => string | undefined },
+): string {
+  const maxLocations = options?.maxLocations ?? MAX_NAV_LOCATIONS;
+  const locations = normalizeLocations(raw);
+  if (locations.length === 0) return "No locations found.";
+
+  const seen = new Set<string>();
+  const unique: Array<{ absPath: string; location: Location }> = [];
+  for (const location of locations) {
+    let absPath: string;
+    try {
+      absPath = fileURLToPath(location.uri);
+    } catch {
+      continue;
+    }
+    const line0 = location.range?.start?.line ?? 0;
+    const character = location.range?.start?.character ?? 0;
+    const key = `${absPath}\u0000${line0}\u0000${character}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ absPath, location });
+  }
+
+  if (unique.length === 0) return "No locations found.";
+
+  unique.sort((a, b) => {
+    const pathOrder = displayPath(a.absPath, cwd).localeCompare(displayPath(b.absPath, cwd));
+    if (pathOrder !== 0) return pathOrder;
+    return (
+      (a.location.range.start.line - b.location.range.start.line) ||
+      (a.location.range.start.character - b.location.range.start.character)
+    );
+  });
+
+  const lines: string[] = [];
+  for (const entry of unique.slice(0, maxLocations)) {
+    const line1 = entry.location.range.start.line + 1;
+    const col1 = entry.location.range.start.character + 1;
+    const prefix = `${displayPath(entry.absPath, cwd)}:${line1}:${col1}`;
+    const preview = options?.readLine
+      ? options.readLine(entry.absPath, entry.location.range.start.line)
+      : undefined;
+    const clean = preview ? sanitize(preview).slice(0, 140) : "";
+    lines.push(clean ? `${prefix}  ${clean}` : prefix);
+  }
+
+  const remaining = unique.length - lines.length;
+  if (remaining > 0) lines.push(`... and ${remaining} more`);
+  return lines.join("\n");
+}
+
+function markedStringToText(entry: MarkupContent | MarkedString): string {
+  if (typeof entry === "string") return entry;
+  if (entry && typeof entry === "object") {
+    if ("value" in entry && typeof entry.value === "string") return entry.value;
+  }
+  return "";
+}
+
+/**
+ * Render a `textDocument/hover` response as bounded plain text. Markdown
+ * blocks and code fragments are joined with blank lines, excess newlines
+ * collapsed, and the result truncated cleanly at `maxChars`.
+ */
+export function formatHover(hover: HoverResult | null | undefined, maxChars: number = MAX_HOVER_CHARS): string {
+  if (!hover || typeof hover !== "object") return "No hover info available.";
+  const contents = hover.contents;
+  const parts: string[] = [];
+  const push = (entry: MarkupContent | MarkedString): void => {
+    const text = markedStringToText(entry);
+    if (text) parts.push(text);
+  };
+  if (Array.isArray(contents)) {
+    for (const entry of contents) push(entry);
+  } else if (contents !== undefined && contents !== null) {
+    push(contents as MarkupContent | MarkedString);
+  }
+
+  const joined = parts
+    .join("\n\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (!joined) return "No hover info available.";
+  if (joined.length <= maxChars) return joined;
+  return `${joined.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
+}

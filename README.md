@@ -8,7 +8,7 @@ Personal [Pi](https://pi.dev) coding-agent extensions, developed here and instal
 |---|---|
 | `extensions/ui-changes` | Compact OpenCode-style TUI panel: activity divider, prompt, status row, compact tool rows, session metrics |
 | `extensions/guard` | Bash safety enforcement (hard blocks / confirm), oversized bash output compaction, and stuck-loop detection |
-| `extensions/lsp-diag` | Runs language servers after write/edit tool calls; appends diagnostics to tool results |
+| `extensions/lsp-diag` | Runs language servers after write/edit tool calls; appends diagnostics to tool results. Second toggleable extension adds an `lsp` navigation tool (outline, definition, references, hover) sharing the same server pool |
 
 ## Layout
 
