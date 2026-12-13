@@ -24,9 +24,11 @@ Three Pi extensions, each a self-contained package under `extensions/<name>/`. P
 - TUI rendering cannot be verified headless; after changes, run it interactively and look at the panel.
 
 ### guard
-- Pure `tool_call` interception; zero tools, zero prompt tokens.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `limits.ts`, `shell.ts`, `rules.ts`, `output.ts`, `loop.ts`). Sibling imports use explicit `.ts` extensions.
+- Pure `tool_call` + `tool_result` interception; zero tools, zero prompt tokens.
 - Matching is positional, not substring. Test rule changes with adversarial inputs (`bash -c "rm -rf x"` must be caught; `rg "rm -rf"` must not).
 - Must fail closed when no UI is available (headless/RPC).
+- `tool_result` compacts oversized `bash` output (saving full output to `/tmp/pi-guard` or reusing Pi's `fullOutputPath`) and appends a steering nudge (never a hard block) when a stuck retry loop triggers.
 
 ### lsp-diag
 - Spawns stdio LSP processes; lifecycle is lazy with eviction/backoff/idle-close.

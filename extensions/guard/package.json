@@ -1,8 +1,8 @@
 {
   "name": "pi-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Bash safety enforcement: tiered command screening with hard blocks and interactive confirmation.",
+  "description": "Bash safety enforcement, oversized bash output compaction, and stuck-loop detection.",
   "keywords": ["pi-package"],
   "pi": {
     "extensions": ["./src/index.ts"]
