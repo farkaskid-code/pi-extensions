@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2 - 2026-12-15
+
+Fixed further redirect-screening bypasses found in review of the 0.2.1 fix:
+
+- **Rich-token tokenizer (`tokenizeRich`):** tokens now carry quote/redirect provenance, so quoted redirect-like words (`"<"`, `">y"`) are arguments and never eaten as redirects with their following word (`rm -rf /tmp/x "<" /etc` no longer degrades to temp cleanup). `tokenize()` keeps its `string[]` signature.
+- **Dup input redirects:** `splitSegments` no longer splits `0<&0` / `<&0` on the `&` (only `>`-adjacent `&` was handled before).
+- **Heredocs/herestrings:** `<<`, `<<-`, `<<<` consume their delimiter word, so the delimiter no longer vacates the command-head position (`<<< foo sudo reboot`).
+- **Noclobber `>|`:** `splitSegments` no longer splits on the `|` after an unquoted `>`; `tokenizeRich` consumes `>|out` as one redirect token.
+- **Glued redirects:** an unquoted redirect operator after a non-fd word flushes that word first (`sudo>/dev/null reboot` now screens `sudo reboot` instead of `null reboot`).
+- Removed the unreachable `>&` branch and made `tokenize("2>/dev/null")` return a single glued token, matching its documented behavior.
+- Tests: Tier 1/Tier 2 redirect assertions are now exact (`block` vs `confirm`) so a regression cannot silently downgrade a hard block; tokenizer provenance unit tests added (310 total).
+
 ## 0.2.1 - 2026-12-15
 
 Fixed a command-screening bypass where shell redirects hid dangerous commands from positional rule matching: `splitSegments` split `2>&1` on the `&`, and redirect tokens (`2>/dev/null`) occupied the command-head position so `sudo`/`rm`/`dd`/`reboot` rules never fired (`2>&1 sudo reboot` was allowed).

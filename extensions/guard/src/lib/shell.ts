@@ -127,25 +127,126 @@ export const isDashC = (w: string | undefined): boolean =>
 export const joinWords = (words: string[]): string =>
 	words.map((w) => (/[\s"'\\]/.test(w) ? JSON.stringify(w) : w)).join(" ");
 
-/** Redirect operator forms, longest first (bash: `&>>`, `&>`, `>>`, `<>`, `>&`, `>`, `<`). */
-const REDIR_OP_RE = /^(?:&>>|&>|>>|<>|>&|[><])/;
+/** A token with parse provenance: quote origin and redirect identity. */
+export interface RichToken {
+	/** Token text with quotes stripped (same as `tokenize()` output). */
+	text: string;
+	/** True when the token contained a quoted span — it is an argument, never a redirect. */
+	quoted: boolean;
+	/** True when the token is an unquoted redirect operator (+ consumed target). */
+	redirect: boolean;
+	/** True when the redirect's target is the NEXT token (bare operator, no glued target). */
+	bare: boolean;
+}
 
-/** True when `cur` holds only an fd prefix (or is empty) and a redirect starts at `i`. */
-const redirStartsAt = (cur: string, quoted: boolean, s: string, i: number): boolean =>
-	!quoted &&
-	(cur === "" || /^\d+$/.test(cur)) &&
-	((s[i] === ">" || s[i] === "<") || (s[i] === "&" && s[i + 1] === ">"));
+/** Redirect operator forms, longest first (bash: `<<-`, `<<<`, `<<`, `<>`, `>>|`, `>>`, `>&`, `<&`, `&>>`, `&>`, `>`, `<`). */
+const REDIR_OP_RE = /^(?:<<-|<<<|<<|<>|>>\||>>|>&|<&|&>>|&>|[<>])/;
 
 /**
- * Quote-aware tokenizer: splits on whitespace, keeps quoted spans as one token, strips quotes.
- * Redirect-aware: an unquoted redirect (`2>&1`, `>&2`, `&>out`, `2>file`) is consumed as a
- * single token — fd digits, operator, and the adjacent target word (including dup `>&N`).
+ * Quote-aware tokenizer with redirect provenance. Splits on whitespace, keeps quoted
+ * spans as one token, strips quotes. An UNQUOTED redirect (`2>&1`, `>&2`, `0<&0`,
+ * `&>out`, `2>file`, `<<<word`, `>|out`) is consumed as a single token marked
+ * `redirect: true` — fd digits, operator, and the adjacent target (including dup
+ * `>&N`/`<&N-` and quoted targets like `2>"my file"`). Quoted redirect-like words
+ * (`"<"`, `">y"`) are plain arguments. If an unquoted redirect operator appears
+ * when `cur` is non-empty and not fd digits, `cur` is flushed as its own token first
+ * (so `sudo>/dev/null` yields `sudo` + `>/dev/null`).
  */
-export function tokenize(s: string): string[] {
-	const tokens: string[] = [];
+export function tokenizeRich(s: string): RichToken[] {
+	const tokens: RichToken[] = [];
 	let cur = "";
 	let quoted = false;
 	let quote: string | null = null;
+
+	const flush = () => {
+		if (quoted || cur) tokens.push({ text: cur, quoted, redirect: false, bare: false });
+		cur = "";
+		quoted = false;
+	};
+
+	/** Consume the word adjacent to a redirect operator: interleaved unquoted chars, quoted
+	 *  spans (`"..."` with `\"` escapes, `'...'`), and unquoted `\x` escapes; stops only at
+	 *  unquoted whitespace or another unquoted redirect start (`>`, `<`, `&>`). Null if none. */
+	const consumeAdjacentWord = (start: number): { end: number; text: string } | null => {
+		let j = start;
+		if (
+			j >= s.length ||
+			/\s/.test(s[j]) ||
+			s[j] === ">" ||
+			s[j] === "<" ||
+			(s[j] === "&" && s[j + 1] === ">")
+		)
+			return null;
+		let text = "";
+		while (j < s.length) {
+			const c = s[j];
+			if (/\s/.test(c) || c === ">" || c === "<" || (c === "&" && s[j + 1] === ">")) break;
+			if (c === '"' || c === "'") {
+				const q = c;
+				j++;
+				while (j < s.length) {
+					if (q === '"' && s[j] === "\\" && j + 1 < s.length) {
+						text += s[j + 1];
+						j += 2;
+						continue;
+					}
+					if (s[j] === q) {
+						j++;
+						break;
+					}
+					text += s[j];
+					j++;
+				}
+				continue;
+			}
+			if (c === "\\" && j + 1 < s.length) {
+				text += s[j + 1];
+				j += 2;
+				continue;
+			}
+			text += c;
+			j++;
+		}
+		return { end: j, text };
+	};
+
+	/** Consume the redirect starting at `i` (cur is "" or fd digits); returns last index. */
+	const consumeRedirect = (i: number): number => {
+		const fd = cur;
+		const op = REDIR_OP_RE.exec(s.slice(i))?.[0];
+		if (!op) return i;
+		let opEnd = i + op.length;
+		if (op === ">" && s[opEnd] === "|") {
+			// `>|` noclobber redirect.
+			opEnd++;
+		}
+		const opConsumedEnd = opEnd;
+		let rest = "";
+		let bare = false;
+		if (op === ">&" || op === "<&") {
+			// Dup redirect: target is an fd number or `-`.
+			const m = /^\d+|-/.exec(s.slice(opEnd));
+			if (m) {
+				rest = m[0];
+				opEnd += m[0].length;
+			} else {
+				bare = true;
+			}
+		} else {
+			// Heredoc/herestring delimiter or file target: adjacent word if present.
+			const w = consumeAdjacentWord(opEnd);
+			if (!w) bare = true;
+			else {
+				rest = w.text;
+				opEnd = w.end;
+			}
+		}
+		tokens.push({ text: fd + s.slice(i, opConsumedEnd) + rest, quoted: false, redirect: true, bare });
+		cur = "";
+		quoted = false;
+		return opEnd - 1;
+	};
+
 	for (let i = 0; i < s.length; i++) {
 		const c = s[i];
 		if (quote) {
@@ -168,60 +269,46 @@ export function tokenize(s: string): string[] {
 			quoted = true;
 			continue;
 		}
-		if (redirStartsAt(cur, quoted, s, i)) {
-			const op = REDIR_OP_RE.exec(s.slice(i))?.[0];
-			if (op) {
-				let end = i + op.length;
-				if (op === ">") {
-					// `>&N` / `>&-` duplicate redirect: the `&` belongs to the operator.
-					if (s[end] === "&") {
-						const fd = /^\d+|-/.exec(s.slice(end + 1));
-						end += 1 + (fd ? fd[0].length : 0);
-					}
-				} else {
-					// Consume the adjacent target word (stops at whitespace/quotes/escapes).
-					while (
-						end < s.length &&
-						!/\s/.test(s[end]) &&
-						s[end] !== '"' &&
-						s[end] !== "'" &&
-						s[end] !== "\\"
-					)
-						end++;
-				}
-				tokens.push(cur + s.slice(i, end));
-				cur = "";
-				quoted = false;
-				i = end - 1;
-				continue;
-			}
+		if (c === ">" || c === "<" || (c === "&" && s[i + 1] === ">")) {
+			if (cur !== "" && !/^\d+$/.test(cur)) flush();
+			i = consumeRedirect(i);
+			continue;
 		}
 		if (/\s/.test(c)) {
-			if (quoted || cur) tokens.push(cur);
-			cur = "";
-			quoted = false;
+			flush();
 			continue;
 		}
 		cur += c;
 	}
-	if (quoted || cur) tokens.push(cur);
+	flush();
 	return tokens;
+}
+
+/** Quote-aware tokenizer: splits on whitespace, keeps quoted spans as one token, strips quotes. */
+export function tokenize(s: string): string[] {
+	return tokenizeRich(s).map((t) => t.text);
 }
 
 /**
  * Quote-aware split on ; && || | |& & and newlines; remembers the separator before
- * each segment. A standalone `&` (background job) splits, but `&` inside a redirect
- * (`2>&1`, `>&2`, `&>file`, `fd>&fd`) does not.
+ * each segment. A standalone `&` (background job) splits, but `&` inside a dup
+ * redirect (`2>&1`, `0<&0`, `>&2`) and `|` inside a noclobber redirect (`>|out`)
+ * do not split.
  */
 export function splitSegments(s: string): Segment[] {
 	const out: Segment[] = [];
 	let cur = "";
 	let quote: string | null = null;
 	let lastSep = "";
+	// Previous raw character and whether it was outside quotes (redirect context).
+	let prev = "";
+	let prevUnquoted = false;
 	const push = (sep: string) => {
 		if (cur.trim()) out.push({ text: cur.trim(), sep: lastSep });
 		cur = "";
 		lastSep = sep;
+		prev = "";
+		prevUnquoted = false;
 	};
 	for (let i = 0; i < s.length; i++) {
 		const c = s[i];
@@ -232,15 +319,20 @@ export function splitSegments(s: string): Segment[] {
 			} else if (c === quote) {
 				quote = null;
 			}
+			prev = c;
+			prevUnquoted = false;
 			continue;
 		}
 		if (c === "\\" && i + 1 < s.length) {
 			cur += c + s[++i];
+			prev = s[i];
+			prevUnquoted = false;
 			continue;
 		}
 		if (c === '"' || c === "'") {
 			quote = c;
 			cur += c;
+			prevUnquoted = false;
 			continue;
 		}
 		if (c === "\n") {
@@ -248,16 +340,20 @@ export function splitSegments(s: string): Segment[] {
 			continue;
 		}
 		if (c === "&") {
-			// `&>` is a redirect operator (bash: redirect stdout+stderr to a file),
-			// never a job separator. A `&` directly after `>` is part of a dup
-			// redirect (`>&N`, `fd>&fd`). Anything else is a real separator.
+			// `&>` / `&>>` is a redirect operator anywhere in a segment (bash: redirect
+			// stdout+stderr to a file), never a background-job split.
 			if (s[i + 1] === ">") {
 				cur += "&>";
 				i++;
+				prev = ">";
+				prevUnquoted = true;
 				continue;
 			}
-			if (s[i - 1] === ">") {
+			// Dup redirect: `&` directly after an unquoted `>` or `<` (`2>&1`, `0<&0`).
+			if (prevUnquoted && (prev === ">" || prev === "<")) {
 				cur += "&";
+				prev = "&";
+				prevUnquoted = true;
 				continue;
 			}
 			let sep = "&";
@@ -268,19 +364,32 @@ export function splitSegments(s: string): Segment[] {
 			push(sep);
 			continue;
 		}
-		if (c === ";" || c === "|") {
+		if (c === "|") {
+			// Noclobber redirect: `|` directly after an unquoted `>` (`>|out`).
+			if (prevUnquoted && prev === ">") {
+				cur += "|";
+				prev = "|";
+				prevUnquoted = true;
+				continue;
+			}
 			let sep = c;
-			if (c === "|" && s[i + 1] === c) {
+			if (s[i + 1] === c) {
 				sep += c;
 				i++;
-			} else if (c === "|" && s[i + 1] === "&") {
+			} else if (s[i + 1] === "&") {
 				sep = "|&";
 				i++;
 			}
 			push(sep);
 			continue;
 		}
+		if (c === ";") {
+			push(";");
+			continue;
+		}
 		cur += c;
+		prev = c;
+		prevUnquoted = true;
 	}
 	push("");
 	return out;
@@ -373,87 +482,85 @@ export function extractShellCPayload(words: string[]): string | null {
 	return null;
 }
 
-/** Strip env assignments, redirect tokens, privilege escalators and wrappers down to the command words. */
-export function unwrapPrefix(words: string[]): string[] {
-	let w = stripRedirects(words);
+const ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** Wrap plain strings as non-redirect rich tokens (wrapper payloads, re-lexed text). */
+const toRich = (words: string[]): RichToken[] =>
+	words.map((text) => ({ text, quoted: /[\s"'\\]/.test(text), redirect: false, bare: false }));
+
+/** Strip env assignments, privilege escalators and wrappers down to the command tokens. */
+export function unwrapPrefix(tokens: RichToken[]): RichToken[] {
+	let w = stripRedirects(tokens);
 	for (let i = 0; i <= MAX_UNWRAP_DEPTH; i++) {
-		while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
+		while (w.length && ASSIGN_RE.test(w[0].text)) w = w.slice(1);
 		if (!w.length) return w;
-		const head = base(w[0]);
+		const head = base(w[0].text);
 		if (PRIV.has(head)) {
-			w = skipFlags(w.slice(1), PRIV_ARG_FLAGS);
+			w = toRich(skipFlags(w.map((t) => t.text).slice(1), PRIV_ARG_FLAGS));
 			continue;
 		}
 		if (WRAPPERS.has(head)) {
-			w = unwrapWrapper(head, w.slice(1));
+			w = toRich(unwrapWrapper(head, w.map((t) => t.text).slice(1)));
 			continue;
 		}
-		return [head, ...w.slice(1)];
+		return [{ ...w[0], text: head }, ...w.slice(1)];
 	}
 	return w;
 }
 
-/** A token that is (or starts with) an unquoted redirect: fd digits + `>`/`<` operator. */
-const REDIR_TOKEN_RE = /^\d*(?:&>>|&>|>>|<>|>&|[><])/;
-
-/** A redirect token with no target glued to it (its target is the next token, if any). */
-const BARE_REDIR_OP_RE = /^(?:&>>|&>|>>|<>|>&|>|<)$/;
-
 /**
- * Drop redirect tokens so they never occupy the command-head position (e.g.
- * `2>&1 sudo reboot` must still screen `sudo reboot`). The tokenizer consumes
- * adjacent targets (`2>file`, `2>&1`); a bare operator whose target is the next
- * token (`2>` + `/dev/null`) drops both. Over-stripping is acceptable; false
- * negatives are not.
+ * Drop redirect tokens (by provenance, never by guesswork) so they never occupy the
+ * command-head position (e.g. `2>&1 sudo reboot` must still screen `sudo reboot`).
+ * A bare redirect whose target is the next token (`2>` + `/dev/null`) drops both.
+ * Quoted redirect-like words are arguments and are kept.
  */
-function stripRedirects(words: string[]): string[] {
-	const out: string[] = [];
-	for (let i = 0; i < words.length; i++) {
-		// A token containing whitespace is a quoted span (e.g. a `shell -c` payload),
-		// never a redirect — keep it so `extractShellCPayload` can re-parse it.
-		if (!REDIR_TOKEN_RE.test(words[i]) || /\s/.test(words[i])) {
-			out.push(words[i]);
+function stripRedirects(tokens: RichToken[]): RichToken[] {
+	const out: RichToken[] = [];
+	for (let i = 0; i < tokens.length; i++) {
+		const t = tokens[i];
+		if (!t.redirect) {
+			out.push(t);
 			continue;
 		}
-		// Strip the token's target too when it is the following word (bare operator);
-		// glued targets (`2>file`, `2>&1`) are already part of this token.
-		const afterFd = words[i].replace(/^\d*/, "");
-		if (BARE_REDIR_OP_RE.test(afterFd) && i + 1 < words.length) i++;
+		if (t.bare && i + 1 < tokens.length) i++;
 	}
 	return out;
 }
 
-/** Unwrap wrappers and `shell -c` payloads down to effective command strings. */
-export function effectiveCommandsFromWords(words: string[], depth = 0): string[] {
-	if (depth > MAX_UNWRAP_DEPTH) return words.length ? [joinWords(stripRedirects(words))] : [];
-	words = stripRedirects(words);
+/** Unwrap redirects, wrappers and `shell -c` payloads down to effective command strings. */
+export function effectiveCommandsFromTokens(tokens: RichToken[], depth = 0): string[] {
+	if (depth > MAX_UNWRAP_DEPTH) {
+		return tokens.length ? [joinWords(tokens.map((t) => t.text))] : [];
+	}
+	const stripped = stripRedirects(tokens);
 	let i = 0;
-	while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
-	const w = words.slice(i);
+	while (i < stripped.length && ASSIGN_RE.test(stripped[i].text)) i++;
+	const w = stripped.slice(i);
 	if (!w.length) return [];
-	const head = base(w[0]);
-	const normalized = [head, ...w.slice(1)];
+	const head = base(w[0].text);
+	const texts = w.map((t) => t.text);
+	const normalized = [head, ...texts.slice(1)];
 	if (PRIV.has(head)) {
 		// Keep the privileged form (for the sudo rule) and screen the inner command too.
-		const rest = skipFlags(w.slice(1), PRIV_ARG_FLAGS);
-		const inner = rest.length ? effectiveCommandsFromWords(rest, depth + 1) : [];
+		const rest = skipFlags(texts.slice(1), PRIV_ARG_FLAGS);
+		const inner = rest.length ? effectiveCommandsFromTokens(toRich(rest), depth + 1) : [];
 		return [joinWords(normalized), ...inner];
 	}
 	if (WRAPPERS.has(head)) {
-		return effectiveCommandsFromWords(unwrapWrapper(head, w.slice(1)), depth + 1);
+		return effectiveCommandsFromTokens(toRich(unwrapWrapper(head, texts.slice(1))), depth + 1);
 	}
 	const payload = extractShellCPayload(normalized);
 	if (payload !== null) {
 		if (!payload.trim()) return [joinWords(normalized)];
 		return splitSegments(payload).flatMap((seg) =>
-			effectiveCommandsFromWords(tokenize(seg.text), depth + 1),
+			effectiveCommandsFromTokens(tokenizeRich(seg.text), depth + 1),
 		);
 	}
 	return [joinWords(normalized)];
 }
 
 export function effectiveCommands(segment: string): string[] {
-	return effectiveCommandsFromWords(tokenize(segment));
+	return effectiveCommandsFromTokens(tokenizeRich(segment));
 }
 
 /** Collect segments at all nesting levels, for cross-segment checks (pipes to shells). */
@@ -462,8 +569,8 @@ export function allSegments(raw: string, depth = 0): Segment[] {
 	for (const seg of splitSegments(raw)) {
 		out.push(seg);
 		if (depth < MAX_UNWRAP_DEPTH) {
-			const words = unwrapPrefix(tokenize(seg.text));
-			const payload = extractShellCPayload(words);
+			const words = unwrapPrefix(tokenizeRich(seg.text));
+			const payload = extractShellCPayload(words.map((t) => t.text));
 			if (payload) out.push(...allSegments(payload, depth + 1));
 		}
 	}

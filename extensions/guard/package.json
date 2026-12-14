@@ -1,6 +1,6 @@
 {
   "name": "pi-guard",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "Bash safety enforcement, oversized bash output compaction, and stuck-loop detection.",
   "keywords": ["pi-package"],

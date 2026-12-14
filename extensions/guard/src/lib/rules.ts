@@ -17,6 +17,7 @@ import {
 	allSegments,
 	effectiveCommands,
 	tokenize,
+	tokenizeRich,
 	unwrapPrefix,
 } from "./shell.ts";
 
@@ -271,8 +272,8 @@ export function structuralChecks(raw: string): string | null {
 		// Only a real pipe feeds a shell: `curl ... | bash`. `curl -o f && bash f` is a
 		// legitimate download-then-run pattern and must pass.
 		if (segs[i].sep !== "|" && segs[i].sep !== "|&") continue;
-		const words = unwrapPrefix(tokenize(segs[i].text));
-		if (!words.length || !SHELLS.has(words[0])) continue;
+		const words = unwrapPrefix(tokenizeRich(segs[i].text));
+		if (!words.length || !SHELLS.has(words[0].text)) continue;
 		// Walk backwards only through the pipeline feeding this shell.
 		for (let j = i; j > 0 && (segs[j].sep === "|" || segs[j].sep === "|&"); j--) {
 			if (FETCHER.test(segs[j - 1].text)) return "remote script piped into a shell";
