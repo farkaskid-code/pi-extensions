@@ -45,7 +45,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at five
 
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest, unit tests over `extensions/ui-changes/src/lib/`: metrics, tool-format, tool-preview, text, chips).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all four extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, output compaction, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), and delegate (config, semaphore, prompt, events).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 
