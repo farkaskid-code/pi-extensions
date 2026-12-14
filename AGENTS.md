@@ -6,6 +6,8 @@ Guidance for coding agents working in this repo.
 
 Three Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
 
+The root `package.json` also carries a `pi.extensions` manifest pointing at four one-line re-export shims directly under `extensions/` (`guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
+
 ## Rules
 
 1. **Never add a build/copy step.** Source in `extensions/<name>/src/index.ts` is what Pi loads.

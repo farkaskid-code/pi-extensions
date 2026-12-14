@@ -1,0 +1,1 @@
+export { default } from "./lsp-diag/src/nav.ts";

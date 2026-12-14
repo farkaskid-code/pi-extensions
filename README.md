@@ -14,8 +14,9 @@ Personal [Pi](https://pi.dev) coding-agent extensions, developed here and instal
 
 ```
 pi-extensions/
-├── package.json          # dev-only root (typescript, vitest); no runtime deps
+├── package.json          # root manifest: pi.extensions shims + dev tooling (no runtime deps)
 ├── tsconfig.json         # type-check config (no emit — Pi loads .ts via jiti)
+├── extensions/<name>.ts  # one-line re-export shims (root-package entrypoints)
 └── extensions/<name>/
     ├── package.json      # Pi package manifest (pi.extensions -> src/index.ts)
     ├── CHANGELOG.md      # shown by Pi on package updates
@@ -40,7 +41,13 @@ pi -e ./extensions/ui-changes    # try one extension without installing
 
 ## Installation
 
-Each extension is installed independently from this repo path (personal scope):
+Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes four entrypoints (`guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
+
+```bash
+pi install /home/farkaskid/Documents/development/pi-extensions
+```
+
+Alternatively, each extension subpackage still installs standalone (its own `extensions/<name>/package.json` is untouched):
 
 ```bash
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/ui-changes

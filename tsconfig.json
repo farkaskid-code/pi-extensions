@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["extensions/*/src/**/*.ts", "tests/**/*.ts"]
+  "include": ["extensions/*.ts", "extensions/*/src/**/*.ts", "tests/**/*.ts"]
 }
