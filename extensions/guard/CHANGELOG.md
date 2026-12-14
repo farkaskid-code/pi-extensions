@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 - 2026-12-15
+
+Fixed a command-screening bypass where shell redirects hid dangerous commands from positional rule matching: `splitSegments` split `2>&1` on the `&`, and redirect tokens (`2>/dev/null`) occupied the command-head position so `sudo`/`rm`/`dd`/`reboot` rules never fired (`2>&1 sudo reboot` was allowed).
+
+- Redirect-aware tokenizer: unquoted redirects (`2>&1`, `>&2`, `&>out`, `2>file`) are consumed as a single token; quoted spans (e.g. `shell -c` payloads) are never mistaken for redirects.
+- `splitSegments` no longer splits on `&` inside dup redirects, while background `&` still separates segments.
+- Redirect tokens (and bare-operator targets) are stripped before command-head extraction, at every unwrap depth.
+- Adversarial regression tests added (`tests/guard-rules.test.ts`); threat-model note added to the module header (best-effort screening, not a sandbox).
+
 ## 0.2.0
 
 Refactored pure logic into `src/lib/` (`limits.ts`, `shell.ts`, `rules.ts`, `output.ts`, `loop.ts`) with full unit test coverage, keeping `src/index.ts` wiring-only, and added two zero-tool `tool_result` hooks:

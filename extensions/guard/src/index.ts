@@ -8,6 +8,10 @@
  *    - Tier 1 (hard block, never prompts): destructive deletes of critical
  *      paths, mkfs, dd to block devices, shutdown/reboot, fork bombs, and
  *      curl/wget piped into a shell.
+ *    - Threat model: best-effort screening of positional command heads, not a
+ *      sandbox. Known-uncovered classes (e.g. `find / -delete`, brace-expanded
+ *      deletes like `rm -rf /{etc,var}`, `: > file` truncation) may slip
+ *      through; Tier 2 confirmation and user vigilance remain the backstop.
  *    - Tier 2 (interactive confirm, fail-closed headless): sudo/doas,
  *      recursive rm outside concrete /tmp paths, truncate, destructive git
  *      ops, chmod/chown -R or 777, kill -9 / pkill / killall, package removal.

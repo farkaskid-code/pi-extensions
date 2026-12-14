@@ -127,7 +127,20 @@ export const isDashC = (w: string | undefined): boolean =>
 export const joinWords = (words: string[]): string =>
 	words.map((w) => (/[\s"'\\]/.test(w) ? JSON.stringify(w) : w)).join(" ");
 
-/** Quote-aware tokenizer: splits on whitespace, keeps quoted spans as one token, strips quotes. */
+/** Redirect operator forms, longest first (bash: `&>>`, `&>`, `>>`, `<>`, `>&`, `>`, `<`). */
+const REDIR_OP_RE = /^(?:&>>|&>|>>|<>|>&|[><])/;
+
+/** True when `cur` holds only an fd prefix (or is empty) and a redirect starts at `i`. */
+const redirStartsAt = (cur: string, quoted: boolean, s: string, i: number): boolean =>
+	!quoted &&
+	(cur === "" || /^\d+$/.test(cur)) &&
+	((s[i] === ">" || s[i] === "<") || (s[i] === "&" && s[i + 1] === ">"));
+
+/**
+ * Quote-aware tokenizer: splits on whitespace, keeps quoted spans as one token, strips quotes.
+ * Redirect-aware: an unquoted redirect (`2>&1`, `>&2`, `&>out`, `2>file`) is consumed as a
+ * single token — fd digits, operator, and the adjacent target word (including dup `>&N`).
+ */
 export function tokenize(s: string): string[] {
 	const tokens: string[] = [];
 	let cur = "";
@@ -155,6 +168,34 @@ export function tokenize(s: string): string[] {
 			quoted = true;
 			continue;
 		}
+		if (redirStartsAt(cur, quoted, s, i)) {
+			const op = REDIR_OP_RE.exec(s.slice(i))?.[0];
+			if (op) {
+				let end = i + op.length;
+				if (op === ">") {
+					// `>&N` / `>&-` duplicate redirect: the `&` belongs to the operator.
+					if (s[end] === "&") {
+						const fd = /^\d+|-/.exec(s.slice(end + 1));
+						end += 1 + (fd ? fd[0].length : 0);
+					}
+				} else {
+					// Consume the adjacent target word (stops at whitespace/quotes/escapes).
+					while (
+						end < s.length &&
+						!/\s/.test(s[end]) &&
+						s[end] !== '"' &&
+						s[end] !== "'" &&
+						s[end] !== "\\"
+					)
+						end++;
+				}
+				tokens.push(cur + s.slice(i, end));
+				cur = "";
+				quoted = false;
+				i = end - 1;
+				continue;
+			}
+		}
 		if (/\s/.test(c)) {
 			if (quoted || cur) tokens.push(cur);
 			cur = "";
@@ -167,7 +208,11 @@ export function tokenize(s: string): string[] {
 	return tokens;
 }
 
-/** Quote-aware split on ; && || | |& & and newlines; remembers the separator before each segment. */
+/**
+ * Quote-aware split on ; && || | |& & and newlines; remembers the separator before
+ * each segment. A standalone `&` (background job) splits, but `&` inside a redirect
+ * (`2>&1`, `>&2`, `&>file`, `fd>&fd`) does not.
+ */
 export function splitSegments(s: string): Segment[] {
 	const out: Segment[] = [];
 	let cur = "";
@@ -202,9 +247,30 @@ export function splitSegments(s: string): Segment[] {
 			push("\n");
 			continue;
 		}
-		if (c === ";" || c === "|" || c === "&") {
+		if (c === "&") {
+			// `&>` is a redirect operator (bash: redirect stdout+stderr to a file),
+			// never a job separator. A `&` directly after `>` is part of a dup
+			// redirect (`>&N`, `fd>&fd`). Anything else is a real separator.
+			if (s[i + 1] === ">") {
+				cur += "&>";
+				i++;
+				continue;
+			}
+			if (s[i - 1] === ">") {
+				cur += "&";
+				continue;
+			}
+			let sep = "&";
+			if (s[i + 1] === "&") {
+				sep += "&";
+				i++;
+			}
+			push(sep);
+			continue;
+		}
+		if (c === ";" || c === "|") {
 			let sep = c;
-			if ((c === "|" || c === "&") && s[i + 1] === c) {
+			if (c === "|" && s[i + 1] === c) {
 				sep += c;
 				i++;
 			} else if (c === "|" && s[i + 1] === "&") {
@@ -307,9 +373,9 @@ export function extractShellCPayload(words: string[]): string | null {
 	return null;
 }
 
-/** Strip env assignments, privilege escalators and wrappers down to the command words. */
+/** Strip env assignments, redirect tokens, privilege escalators and wrappers down to the command words. */
 export function unwrapPrefix(words: string[]): string[] {
-	let w = words;
+	let w = stripRedirects(words);
 	for (let i = 0; i <= MAX_UNWRAP_DEPTH; i++) {
 		while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
 		if (!w.length) return w;
@@ -327,9 +393,40 @@ export function unwrapPrefix(words: string[]): string[] {
 	return w;
 }
 
+/** A token that is (or starts with) an unquoted redirect: fd digits + `>`/`<` operator. */
+const REDIR_TOKEN_RE = /^\d*(?:&>>|&>|>>|<>|>&|[><])/;
+
+/** A redirect token with no target glued to it (its target is the next token, if any). */
+const BARE_REDIR_OP_RE = /^(?:&>>|&>|>>|<>|>&|>|<)$/;
+
+/**
+ * Drop redirect tokens so they never occupy the command-head position (e.g.
+ * `2>&1 sudo reboot` must still screen `sudo reboot`). The tokenizer consumes
+ * adjacent targets (`2>file`, `2>&1`); a bare operator whose target is the next
+ * token (`2>` + `/dev/null`) drops both. Over-stripping is acceptable; false
+ * negatives are not.
+ */
+function stripRedirects(words: string[]): string[] {
+	const out: string[] = [];
+	for (let i = 0; i < words.length; i++) {
+		// A token containing whitespace is a quoted span (e.g. a `shell -c` payload),
+		// never a redirect — keep it so `extractShellCPayload` can re-parse it.
+		if (!REDIR_TOKEN_RE.test(words[i]) || /\s/.test(words[i])) {
+			out.push(words[i]);
+			continue;
+		}
+		// Strip the token's target too when it is the following word (bare operator);
+		// glued targets (`2>file`, `2>&1`) are already part of this token.
+		const afterFd = words[i].replace(/^\d*/, "");
+		if (BARE_REDIR_OP_RE.test(afterFd) && i + 1 < words.length) i++;
+	}
+	return out;
+}
+
 /** Unwrap wrappers and `shell -c` payloads down to effective command strings. */
 export function effectiveCommandsFromWords(words: string[], depth = 0): string[] {
-	if (depth > MAX_UNWRAP_DEPTH) return words.length ? [joinWords(words)] : [];
+	if (depth > MAX_UNWRAP_DEPTH) return words.length ? [joinWords(stripRedirects(words))] : [];
+	words = stripRedirects(words);
 	let i = 0;
 	while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
 	const w = words.slice(i);
