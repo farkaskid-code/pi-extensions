@@ -4,9 +4,9 @@ Guidance for coding agents working in this repo.
 
 ## What this is
 
-Three Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
+Four Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
 
-The root `package.json` also carries a `pi.extensions` manifest pointing at four one-line re-export shims directly under `extensions/` (`guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
+The root `package.json` also carries a `pi.extensions` manifest pointing at five one-line re-export shims directly under `extensions/` (`delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
 
 ## Rules
 
@@ -36,6 +36,12 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at four
 - Spawns stdio LSP processes; lifecycle is lazy with eviction/backoff/idle-close.
 - Two independently toggleable extensions share one process pool via `src/pool.ts` (anchored on `globalThis` with `Symbol.for("pi-lsp-diag.pool.v1")`): `src/index.ts` (diagnostics, zero LLM tools) and `src/nav.ts` (one `lsp` tool: outline/definition/references/hover). The pool shuts its processes down only when the last holder releases it.
 - Pure nav logic (symbol lookup, outline/location/hover formatting) lives in `src/lib/nav.ts` and is unit-tested; changes to framing or process lifecycle are the risky area — test against a real language server, not mocks.
+
+### delegate
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `limits.ts`, `config.ts`, `config-io.ts`, `semaphore.ts`, `events.ts`, `prompt.ts`). Sibling imports use explicit `.ts` extensions.
+- Registers one `delegate` tool that spawns a headless `pi --mode json --no-session --offline` worker (`--approve` passed only when `ctx.isProjectTrusted()`).
+- Configured via `~/.pi/agent/delegate.json`, trusted `<cwd>/.pi/delegate.json`, and `PI_DELEGATE_*` env overrides (`model` including `"inherit"`, `thinking`, `maxDepth`, `maxConcurrency`, `timeoutMs`, optional `healthUrl`).
+- Recursion is bounded by `PI_DELEGATE_DEPTH` / `PI_DELEGATE_MAX_DEPTH`: leaf workers skip registering the tool at load time (zero prompt tokens inside subagents). Concurrency is bounded by an abort-aware `Semaphore`.
 
 ## Testing
 

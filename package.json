@@ -2,10 +2,11 @@
   "name": "pi-extensions",
   "version": "0.1.0",
   "private": true,
-  "description": "Personal Pi coding-agent extensions: ui-changes, guard, lsp-diag.",
+  "description": "Personal Pi coding-agent extensions: ui-changes, guard, lsp-diag, delegate.",
   "type": "module",
   "pi": {
     "extensions": [
+      "./extensions/delegate.ts",
       "./extensions/guard.ts",
       "./extensions/lsp-diag.ts",
       "./extensions/lsp-nav.ts",
