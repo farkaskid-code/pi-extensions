@@ -15,12 +15,16 @@ import {
 	countLines,
 	diffFromDetails,
 	firstLine,
+	formatDelegateBrief,
+	formatDelegateProgress,
 	formatReadRange,
 	formatToolTime,
 	getText,
+	parseDelegateDetails,
 	replaceTabs,
 	shortPath,
 	stripBashStatus,
+	stripDelegateMeta,
 	summarizeArgs,
 	totalLines,
 	type ToolArgs,
@@ -117,6 +121,23 @@ export function buildToolHeader(toolName: string, args: ToolArgs | undefined, th
 			const path = shortPath(argString(args, "path"));
 			return indent + theme.fg("mdCode", "ls ") + theme.fg("dim", path || ".");
 		}
+		case "delegate": {
+			return (
+				indent +
+				theme.fg("mdCode", "delegate ") +
+				theme.fg("dim", firstLine(argString(args, "task")) || "…")
+			);
+		}
+		case "lsp": {
+			const action = argString(args, "action");
+			const path = shortPath(argString(args, "path"));
+			const symbol = argString(args, "symbol");
+			return (
+				indent +
+				theme.fg("mdCode", "lsp ") +
+				theme.fg("dim", [action || "…", path, symbol].filter(Boolean).join(" · "))
+			);
+		}
 		default: {
 			const summary = summarizeArgs(args);
 			return indent + theme.fg("mdCode", toolName) + (summary ? theme.fg("dim", ` ${summary}`) : "");
@@ -132,6 +153,29 @@ export function buildToolStatus(
 	context: CompactToolContext,
 	text = getText(result),
 ): string {
+	if (toolName === "delegate") {
+		const details = parseDelegateDetails(result.details);
+		const tools =
+			details?.toolCalls && details.toolCalls > 0
+				? `${details.toolCalls} ${details.toolCalls === 1 ? "tool" : "tools"}`
+				: "";
+		const elapsed = formatToolTime(context.durationMs ?? details?.elapsedMs);
+		const durationText = elapsed ? theme.fg("dim", elapsed) : "";
+		if (options.isPartial) {
+			if (details?.status === "queued") return theme.fg("dim", "queued");
+			const live = [tools, elapsed].filter(Boolean).join(" · ");
+			return theme.fg("dim", live || "…");
+		}
+		const status = details?.status;
+		if (status === "error" || status === "timeout") {
+			return theme.fg("error", status) + (durationText ? " " + durationText : "");
+		}
+		if (status === "offline" || status === "aborted" || status === "depth_limit") {
+			return theme.fg("warning", status) + (durationText ? " " + durationText : "");
+		}
+		const parts = [tools, elapsed].filter(Boolean).join(" · ");
+		return theme.fg("success", "✓") + (parts ? " " + theme.fg("dim", parts) : "");
+	}
 	if (options.isPartial) return theme.fg("dim", "…");
 	const duration = formatToolTime(context.durationMs);
 	const durationText = duration ? theme.fg("dim", duration) : "";
@@ -317,6 +361,58 @@ export function buildToolOutput(
 				),
 			);
 		}
+		case "delegate": {
+			const details = parseDelegateDetails(result.details);
+			const touched = details?.touchedFiles.length
+				? ["touched: " + details.touchedFiles.join(", ")]
+				: [];
+
+			if (!options.expanded) {
+				if (options.isPartial) {
+					const progress = formatDelegateProgress(text);
+					const liveLines = progress ? [theme.fg("dim", progress)] : [];
+					if (touched.length > 0) liveLines.push(theme.fg("muted", touched[0]));
+					return output(liveLines);
+				}
+				const bodyLines = stripDelegateMeta(text);
+				const lines = [...touched, ...(bodyLines.length > 0 ? bodyLines : rawLines)];
+				return output(
+					previewLines(theme, lines, false, expandHint, "start", (line) =>
+						line.startsWith("touched: ") ? theme.fg("dim", line) : styleOutput(line),
+					),
+				);
+			}
+
+			// Expanded (works both while running and once finished): use full width (reserve = 0)
+			// so long tasks and summaries aren't squeezed into a narrow column.
+			const expandedLines: string[] = [];
+			for (const line of formatDelegateBrief(context.args as ToolArgs | undefined, details)) {
+				const label = /^(worker|task|files|verify|thinking):/.exec(line);
+				expandedLines.push(
+					label
+						? theme.fg("dim", label[0]) + styleOutput(line.slice(label[0].length))
+						: styleOutput(line),
+				);
+			}
+			if (options.isPartial) {
+				const progress = formatDelegateProgress(text);
+				if (progress || touched.length > 0) {
+					if (expandedLines.length > 0) expandedLines.push("");
+					if (progress) expandedLines.push(theme.fg("dim", "now:") + " " + styleOutput(progress));
+					for (const line of touched) expandedLines.push(theme.fg("dim", line));
+				}
+				return new CompactOutput(theme, expandedLines, indent, 0, true);
+			}
+
+			const bodyLines = stripDelegateMeta(text);
+			const resultLines = [...touched, ...(bodyLines.length > 0 ? bodyLines : rawLines)];
+			const styledResult = previewLines(theme, resultLines, true, expandHint, "start", (line) =>
+				line.startsWith("touched: ") ? theme.fg("dim", line) : styleOutput(line),
+			);
+			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push("");
+			expandedLines.push(...styledResult);
+			return new CompactOutput(theme, expandedLines, indent, 0, true);
+		}
 		default: {
 			return output(
 				previewLines(theme, rawLines, options.expanded, expandHint, "start", (line) =>
@@ -346,7 +442,20 @@ export function createCompactRenderers(toolName: string): ToolRenderers {
 			const setBashHeader = () => {
 				// While expanded, the full command is rendered in the output body, so the header
 				// falls back to the tool name to avoid showing the command twice.
-				if (toolName !== "bash" && toolName !== "powershell") return;
+				if (toolName !== "bash" && toolName !== "powershell") {
+					// Same reasoning for delegate: the expanded body shows the full task brief,
+					// so the header falls back to the tool name.
+					if (toolName !== "delegate") return;
+					const task = firstLine(argString(context.args, "task"));
+					state.header?.setLeft(
+						options.expanded
+							? " ".repeat(indent) + theme.fg("mdCode", "delegate")
+							: " ".repeat(indent) +
+									theme.fg("mdCode", "delegate ") +
+									theme.fg("dim", task || "…"),
+					);
+					return;
+				}
 				const command = argString(context.args, "command");
 				const prompt = toolName === "powershell" ? "PS>" : "$";
 				state.header?.setLeft(

@@ -7,12 +7,17 @@ import {
 	countLines,
 	diffFromDetails,
 	firstLine,
+	formatDelegateBrief,
+	formatDelegateProgress,
 	formatReadRange,
 	formatTool,
 	formatToolTime,
 	getText,
+	parseDelegateDetails,
 	replaceTabs,
+	shortModelId,
 	stripBashStatus,
+	stripDelegateMeta,
 	summarizeArgs,
 	totalLines,
 	type ToolResult,
@@ -119,6 +124,14 @@ describe("summarizeArgs", () => {
 		expect(summarizeArgs({ a: 1, b: 2, c: 3, d: 4 })).toBe("a, b, c");
 		expect(summarizeArgs(undefined)).toBe("");
 	});
+
+	it("falls back to the first line of task/query/prompt before key names", () => {
+		expect(summarizeArgs({ task: "Fix the parser\nsecond line" })).toBe("Fix the parser");
+		expect(summarizeArgs({ query: "find widgets" })).toBe("find widgets");
+		expect(summarizeArgs({ prompt: "do the thing" })).toBe("do the thing");
+		expect(summarizeArgs({ path: "/a.ts", task: "x" })).toBe("/a.ts");
+		expect(summarizeArgs({ task: "x".repeat(100) })).toMatch(/…$/);
+	});
 });
 
 describe("formatTool", () => {
@@ -136,5 +149,120 @@ describe("formatTool", () => {
 		const label = formatTool(ev("bash", { command: "x".repeat(100) }));
 		expect(label.length).toBeLessThanOrEqual(32);
 		expect(label.endsWith("…")).toBe(true);
+	});
+
+	it("shows the task first line for delegate and action plus basename for lsp", () => {
+		expect(formatTool(ev("delegate", { task: "Refactor the parser\nkeep tests green" }))).toBe(
+			"delegate Refactor the parser",
+		);
+		expect(formatTool(ev("delegate", {}))).toBe("delegate");
+		expect(
+			formatTool(ev("lsp", { action: "outline", path: "extensions/guard/src/lib/loop.ts" })),
+		).toBe("lsp outline loop.ts");
+		expect(formatTool(ev("lsp", { action: "hover" }))).toBe("lsp hover");
+	});
+});
+
+describe("parseDelegateDetails", () => {
+	it("extracts stats from a delegate result", () => {
+		const parsed = parseDelegateDetails({
+			model: "strata/qwen4",
+			thinking: "high",
+			depth: 1,
+			status: "ok",
+			turns: 3,
+			toolCalls: 5,
+			touchedFiles: ["a.ts", "b.ts"],
+			elapsedMs: 12_000,
+		});
+		expect(parsed).toEqual({
+			model: "strata/qwen4",
+			thinking: "high",
+			depth: 1,
+			status: "ok",
+			turns: 3,
+			toolCalls: 5,
+			touchedFiles: ["a.ts", "b.ts"],
+			elapsedMs: 12_000,
+		});
+	});
+
+	it("ignores non-objects and details without usable stats", () => {
+		expect(parseDelegateDetails(null)).toBeUndefined();
+		expect(parseDelegateDetails("queued")).toBeUndefined();
+		expect(parseDelegateDetails({})).toBeUndefined();
+		expect(parseDelegateDetails({ depth: 2 })).toBeUndefined();
+		expect(parseDelegateDetails({ touchedFiles: ["a.ts"] })?.touchedFiles).toEqual(["a.ts"]);
+	});
+
+	it("drops non-string file entries and keeps a default empty list", () => {
+		expect(parseDelegateDetails({ status: "ok", touchedFiles: "nope" })?.touchedFiles).toEqual([]);
+		expect(parseDelegateDetails({ status: "running", touchedFiles: ["a.ts", 42, ""] })?.touchedFiles).toEqual([
+			"a.ts",
+		]);
+	});
+});
+
+describe("shortModelId", () => {
+	it("strips the provider prefix and truncates long ids", () => {
+		expect(shortModelId("strata/qwen4-35b")).toBe("qwen4-35b");
+		expect(shortModelId("qwen4")).toBe("qwen4");
+		expect(shortModelId(undefined)).toBe("");
+		const short = shortModelId("a".repeat(50));
+		expect(short.length).toBeLessThanOrEqual(24);
+		expect(short.endsWith("…")).toBe(true);
+	});
+});
+
+describe("formatDelegateBrief", () => {
+	it("renders task, files, verify, and thinking lines", () => {
+		expect(
+			formatDelegateBrief({
+				task: "Fix the parser\nsecond line",
+				files: ["a.ts", "b.ts"],
+				verify: "npm run check",
+				thinking: "high",
+			}),
+		).toEqual(["task: Fix the parser", "  second line", "files: a.ts, b.ts", "verify: npm run check", "thinking: high"]);
+	});
+
+	it("includes worker model and thinking from details when present", () => {
+		expect(
+			formatDelegateBrief(
+				{ task: "Add tests", verify: "npm run test" },
+				{ model: "strata/qwen4", thinking: "high", touchedFiles: [] },
+			),
+		).toEqual(["worker: strata/qwen4 (high)", "task: Add tests", "verify: npm run test"]);
+	});
+
+	it("omits missing fields", () => {
+		expect(formatDelegateBrief({ task: "only a task" })).toEqual(["task: only a task"]);
+		expect(formatDelegateBrief({ files: [] })).toEqual([]);
+		expect(formatDelegateBrief(undefined)).toEqual([]);
+	});
+});
+
+describe("stripDelegateMeta", () => {
+	it("drops the meta header, touched files line, and leading blanks", () => {
+		const text = "[delegate: worker=qwen4 · status=ok]\nTouched files: a.ts\n\nSummary text\nmore";
+		expect(stripDelegateMeta(text)).toEqual(["Summary text", "more"]);
+	});
+
+	it("keeps lines when there is no meta header", () => {
+		expect(stripDelegateMeta("plain\nlines")).toEqual(["plain", "lines"]);
+	});
+});
+
+describe("formatDelegateProgress", () => {
+	it("extracts the activity after the progress prefix", () => {
+		expect(formatDelegateProgress("delegate (qwen4, 12s · 3 tools): edit foo.ts")).toBe("edit foo.ts");
+		expect(formatDelegateProgress("delegate (qwen4): queued for worker slot (0s)…")).toBe(
+			"queued for worker slot (0s)…",
+		);
+	});
+
+	it("falls back to the first line when there is no prefix", () => {
+		expect(formatDelegateProgress("starting…\nsecond")).toBe("starting…");
+		expect(formatDelegateProgress("")).toBe("");
 	});
 });

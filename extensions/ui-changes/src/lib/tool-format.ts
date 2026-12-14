@@ -16,8 +16,12 @@ export function formatTool(event: ToolExecutionStartEvent): string {
 	const path = typeof args.path === "string" ? args.path : undefined;
 	const command = typeof args.command === "string" ? args.command : undefined;
 	const pattern = typeof args.pattern === "string" ? args.pattern : undefined;
+	const task = typeof args.task === "string" ? args.task : undefined;
+	const action = typeof args.action === "string" ? args.action : undefined;
 	let detail = "";
 	if ((name === "bash" || name === "powershell") && command) detail = command;
+	else if (name === "delegate" && task) detail = firstLine(task);
+	else if (name === "lsp" && action) detail = path ? `${action} ${basename(path)}` : action;
 	else if (path) detail = basename(path);
 	else if (pattern) detail = pattern;
 	const text = detail ? `${name} ${detail}` : name;
@@ -129,7 +133,7 @@ export function stripBashStatus(text: string): string {
 	return text.replace(/\n?Command exited with code \d+\s*$/, "").trimEnd();
 }
 
-/** One-line summary of tool args for unknown tools: path, command, pattern, or key list. */
+/** One-line summary of tool args for unknown tools: path, command, pattern, brief, or key list. */
 export function summarizeArgs(args: ToolArgs | undefined): string {
 	if (!args || typeof args !== "object") return "";
 	const path = argString(args, "path", "file_path");
@@ -138,6 +142,109 @@ export function summarizeArgs(args: ToolArgs | undefined): string {
 	if (command) return truncatePlain(command, 80);
 	const pattern = argString(args, "pattern");
 	if (pattern) return truncatePlain(pattern, 80);
+	const brief = argString(args, "task", "query", "prompt");
+	if (brief) return truncatePlain(firstLine(brief), 80);
 	const keys = Object.keys(args).filter((key) => args[key] != null);
 	return keys.length > 0 ? truncatePlain(keys.slice(0, 3).join(", "), 80) : "";
+}
+
+/** The stats the `delegate` tool attaches to each result, plus its streamed updates. */
+export interface DelegateToolDetails {
+	model?: string;
+	thinking?: string;
+	depth?: number;
+	status?: string;
+	turns?: number;
+	toolCalls?: number;
+	touchedFiles: string[];
+	elapsedMs?: number;
+}
+
+function asNumber(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** Read the delegate result details, or undefined when they carry no usable stats. */
+export function parseDelegateDetails(details: unknown): DelegateToolDetails | undefined {
+	if (!details || typeof details !== "object") return undefined;
+	const record = details as Record<string, unknown>;
+	const status = typeof record.status === "string" ? record.status : undefined;
+	const model = typeof record.model === "string" ? record.model : undefined;
+	const turns = asNumber(record.turns);
+	const toolCalls = asNumber(record.toolCalls);
+	const touchedFiles = Array.isArray(record.touchedFiles)
+		? record.touchedFiles.filter((file): file is string => typeof file === "string" && file.trim() !== "")
+		: [];
+	if (status === undefined && model === undefined && turns === undefined && toolCalls === undefined && touchedFiles.length === 0) {
+		return undefined;
+	}
+	const thinking = typeof record.thinking === "string" ? record.thinking : undefined;
+	const depth = asNumber(record.depth);
+	const elapsedMs = asNumber(record.elapsedMs);
+	return { model, thinking, depth, status, turns, toolCalls, touchedFiles, elapsedMs };
+}
+
+/** Model id without its `provider/` prefix, capped for the compact status row. */
+export function shortModelId(model: string | undefined): string {
+	if (!model) return "";
+	const slash = model.lastIndexOf("/");
+	return truncatePlain(slash >= 0 ? model.slice(slash + 1) : model, 24);
+}
+
+/** What was delegated, as readable lines for the expanded row. */
+export function formatDelegateBrief(
+	args: ToolArgs | undefined,
+	details?: DelegateToolDetails,
+): string[] {
+	const lines: string[] = [];
+	if (details?.model) {
+		const modelText = details.thinking
+			? `${details.model} (${details.thinking})`
+			: details.model;
+		lines.push(`worker: ${modelText}`);
+	}
+	if (!args || typeof args !== "object") return lines;
+	const task = argString(args, "task");
+	const taskLines = task
+		.split("\n")
+		.map((line) => line.trimEnd())
+		.filter((line) => line.trim() !== "");
+	if (taskLines.length > 0) {
+		lines.push(`task: ${taskLines[0]}`);
+		for (const line of taskLines.slice(1)) lines.push(`  ${line.trim()}`);
+	}
+	const files = Array.isArray(args.files)
+		? args.files.filter((file): file is string => typeof file === "string" && file.trim() !== "")
+		: [];
+	if (files.length > 0) lines.push(`files: ${files.join(", ")}`);
+	const verify = argString(args, "verify");
+	if (verify) lines.push(`verify: ${verify}`);
+	if (!details?.model) {
+		const thinking = argString(args, "thinking");
+		if (thinking) lines.push(`thinking: ${thinking}`);
+	}
+	return lines;
+}
+
+/** Drop the machine header (`[delegate: …]`, `Touched files: …`) and leading blanks. */
+export function stripDelegateMeta(text: string): string[] {
+	const lines = text.split("\n");
+	let start = 0;
+	if (/^\s*\[delegate:/.test(lines[0] ?? "")) {
+		start = 1;
+		if (/^\s*Touched files:/.test(lines[1] ?? "")) start = 2;
+	}
+	while (start < lines.length && lines[start].trim() === "") start++;
+	return lines.slice(start);
+}
+
+/** The live activity a streamed progress line carries after its `(model, 12s · 3 tools)` prefix. */
+export function formatDelegateProgress(text: string): string {
+	const line = sanitizeLine(text);
+	const marker = line.indexOf("): ");
+	if (marker >= 0) {
+		const activity = line.slice(marker + 3).trim();
+		if (activity) return activity;
+	}
+	return firstLine(text);
 }

@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+- Compact rendering for `delegate` tool rows: header shows the task's first line and concise right status (`9 tools · 1m15s`, `✓ 5 tools · 43.9s`, or colored `error`/`timeout`/`offline`/`aborted`/`depth_limit`); collapsed output shows live worker activity + touched files while running and touched files + summary when done; expanded view (`ctrl+o`) works both while running and once finished, showing full-width worker/task/files/verify brief plus live status or full summary.
+- Compact rendering for `lsp` tool rows: headers show `action`, path, and optional symbol (e.g. `lsp outline loop.ts`, `lsp references failures.ts · reset`).
 - Internal refactor only; no behavior change. Split the ~1950-line `src/index.ts` into modules: `lib/` (debug, text, metrics, tool-format, tool-preview, tool-render, chips), `components/` (compact-row, ui-editor), `patches/` (theme-bg, thinking-label, owner), and `ui-state.ts`. `src/index.ts` is now wiring only.
 
 ## 0.1.0
