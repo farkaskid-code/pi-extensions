@@ -1,0 +1,1 @@
+Add a `--json` flag to the CLI in `src/cli.js`. When `--json` is passed, the CLI must print the items as a JSON array to stdout instead of the default text format. Without the flag, existing behavior must not change. `npm test` must pass.

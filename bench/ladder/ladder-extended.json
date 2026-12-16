@@ -1,0 +1,5 @@
+[
+  { "level": 1, "type": "coding", "task": "feature-multifile" },
+  { "level": 2, "type": "reasoning", "task": "reasoning-scheduling" },
+  { "level": 3, "type": "reasoning", "task": "reasoning-birthday" }
+]
