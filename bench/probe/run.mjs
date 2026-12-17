@@ -23,8 +23,10 @@ function parseCli(argv) {
     model: DEFAULT_MODEL,
     config: "stock",
     ladder: null,
+    agentsFile: null,
     agentDir: null,
     keep: false,
+    skipExisting: false,
     out: RESULTS_DIR,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -37,16 +39,18 @@ function parseCli(argv) {
     else if (a === "--model") opts.model = argv[++i];
     else if (a === "--config") opts.config = argv[++i];
     else if (a === "--ladder") opts.ladder = argv[++i];
+    else if (a === "--agents-file") opts.agentsFile = argv[++i];
     else if (a === "--agent-dir") opts.agentDir = argv[++i];
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--keep") opts.keep = true;
+    else if (a === "--skip-existing") opts.skipExisting = true;
     else throw new Error(`unknown arg: ${a}`);
   }
   if (!opts.agentDir) opts.agentDir = `/tmp/pi-bench/agent-${opts.config}`;
   return opts;
 }
 
-async function ensureAgentDir(agentDir, config) {
+async function ensureAgentDir(agentDir, config, agentsFile) {
   await mkdir(agentDir, { recursive: true });
   const models = path.join(agentDir, "models.json");
   if (!existsSync(models)) {
@@ -66,7 +70,10 @@ async function ensureAgentDir(agentDir, config) {
   for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
     const src = path.join(os.homedir(), ".pi/agent", name);
     const dst = path.join(agentDir, name);
-    if (config === "agents") {
+    if (agentsFile) {
+      if (name === "AGENTS.md") await cp(agentsFile, dst);
+      else await rm(dst, { force: true });
+    } else if (config === "agents") {
       if (existsSync(src)) await cp(src, dst);
     } else {
       await rm(dst, { force: true });
@@ -198,7 +205,7 @@ function runNode(script, cwd, timeoutMs = 120000) {
 }
 
 const opts = parseCli(process.argv.slice(2));
-await ensureAgentDir(opts.agentDir, opts.config);
+await ensureAgentDir(opts.agentDir, opts.config, opts.agentsFile);
 await mkdir(opts.out, { recursive: true });
 
 const allTasks = (await readdir(TASKS_DIR))
@@ -222,6 +229,16 @@ for (const task of taskNames) {
   const taskDir = path.join(TASKS_DIR, task);
   const prompt = (await readFile(path.join(taskDir, "prompt.md"), "utf8")).trim();
   for (let seed = 1; seed <= opts.seeds; seed++) {
+    if (opts.skipExisting) {
+      const prefix = `${opts.config}-${task}-${opts.thinking}-s${seed}-`;
+      const existing = (await readdir(opts.out)).some(
+        (f) => f.startsWith(prefix) && f.endsWith(".result.json"),
+      );
+      if (existing) {
+        console.log(`[${opts.config}] ${task} s${seed}: SKIP (exists)`);
+        continue;
+      }
+    }
     const ws = await mkdtemp(path.join(os.tmpdir(), `pi-probe-${task}-`));
     const fixtureDir = path.join(taskDir, "fixture");
     if (existsSync(fixtureDir)) {
