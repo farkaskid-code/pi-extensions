@@ -10,6 +10,7 @@ Personal [Pi](https://pi.dev) coding-agent extensions, developed here and instal
 | `extensions/guard` | Bash safety enforcement (hard blocks / confirm), oversized bash output compaction, and stuck-loop detection |
 | `extensions/lsp-diag` | Runs language servers after write/edit tool calls; appends diagnostics to tool results. Second toggleable extension adds an `lsp` navigation tool (outline, definition, references, hover) sharing the same server pool |
 | `extensions/delegate` | Configurable `delegate` tool: spawns fresh headless Pi workers (`--mode json`) with bounded depth and concurrency |
+| `extensions/prompt-calibration` | Prompt calibration: injects configurable guidelines and toggles the built-in Pi docs section (off by default) |
 
 ## Layout
 
@@ -42,7 +43,7 @@ pi -e ./extensions/ui-changes    # try one extension without installing
 
 ## Installation
 
-Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes five entrypoints (`delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
+Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes six entrypoints (`delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `prompt-calibration.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
 
 ```bash
 pi install /home/farkaskid/Documents/development/pi-extensions
@@ -55,6 +56,7 @@ pi install /home/farkaskid/Documents/development/pi-extensions/extensions/ui-cha
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/guard
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/lsp-diag
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/delegate
+pi install /home/farkaskid/Documents/development/pi-extensions/extensions/prompt-calibration
 ```
 
 Manage with `pi list`, `pi remove <source>`, `pi config` (enable/disable per resource).
