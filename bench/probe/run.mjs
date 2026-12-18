@@ -24,6 +24,7 @@ function parseCli(argv) {
     config: "stock",
     ladder: null,
     agentsFile: null,
+    extensions: [],
     agentDir: null,
     keep: false,
     skipExisting: false,
@@ -40,6 +41,7 @@ function parseCli(argv) {
     else if (a === "--config") opts.config = argv[++i];
     else if (a === "--ladder") opts.ladder = argv[++i];
     else if (a === "--agents-file") opts.agentsFile = argv[++i];
+    else if (a === "--extension") opts.extensions.push(argv[++i]);
     else if (a === "--agent-dir") opts.agentDir = argv[++i];
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--keep") opts.keep = true;
@@ -61,7 +63,11 @@ async function ensureAgentDir(agentDir, config, agentsFile) {
     await writeFile(
       settings,
       JSON.stringify(
-        { defaultProvider: "strata", defaultModel: "qwen4-35b-a3b-gsq-rco-iq3_xxs" },
+        {
+          defaultProvider: "strata",
+          defaultModel: "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+          skills: ["-~/.agents/skills/find-skills/SKILL.md"],
+        },
         null,
         2,
       ),
@@ -81,11 +87,12 @@ async function ensureAgentDir(agentDir, config, agentsFile) {
   }
 }
 
-function runPi({ prompt, cwd, agentDir, model, thinking, timeoutMs }) {
+function runPi({ prompt, cwd, agentDir, model, thinking, timeoutMs, extensions = [] }) {
   return new Promise((resolve) => {
     const args = [
       "--agent-dir", agentDir,
       "--no-extensions",
+      ...extensions.flatMap((ext) => ["-e", ext]),
       "--no-session",
       "--offline",
       "--no-mcp",
@@ -259,6 +266,7 @@ for (const task of taskNames) {
       model: opts.model,
       thinking: opts.thinking,
       timeoutMs: opts.timeoutMs,
+      extensions: opts.extensions.map((e) => (path.isAbsolute(e) ? e : path.resolve(REPO, e))),
     });
     const { metrics } = parseEvents(run.stdout);
 

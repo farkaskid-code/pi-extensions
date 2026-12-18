@@ -1,0 +1,8 @@
+[
+  { "level": 1, "type": "coding", "task": "bugfix-test" },
+  { "level": 2, "type": "coding", "task": "ceiling-deep-equal" },
+  { "level": 3, "type": "coding", "task": "ceiling-interpreter" },
+  { "level": 1, "type": "reasoning", "task": "reasoning-counterexample" },
+  { "level": 2, "type": "reasoning", "task": "reasoning-multi-root-cause" },
+  { "level": 3, "type": "reasoning", "task": "reasoning-route-plan" }
+]
