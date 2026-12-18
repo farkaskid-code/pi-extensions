@@ -2,7 +2,7 @@
  * prompt-calibration extension — configurable guidelines and Pi docs toggle
  *
  * 1. Injects a `guidelines` section into the system prompt. Defaults to the
- *    pragmatic senior engineer guidelines; override with `guidelines` or
+ *    concise ship-clean-work guidelines; override with `guidelines` or
  *    `guidelinesFile` in the config.
  * 2. Toggles the built-in Pi `docs` section. Disabled by default; enable with
  *    `--pi-docs`, `piDocs: true` in the config, or `/pi-docs on`.

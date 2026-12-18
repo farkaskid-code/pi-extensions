@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 - 2026-12-16
+
+- Default guidelines changed to the concise ship-clean-work nudge:
+  `Ship clean, tight work: handle edge cases up front and keep responses brief.`
+  plus the secrets/commit safety line.
+
 ## 0.1.0 - 2026-12-16
 
 Initial release.
