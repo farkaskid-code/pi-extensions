@@ -1,0 +1,1 @@
+Find every call site of `HtmlRenderer.render` (defined in `src/renderers/html.ts`) across `src/`, excluding the method definition itself. Write one `<relative-file>:<line>` per line to `answer.txt`, sorted by file path then line number.
