@@ -3,6 +3,7 @@ import {
 	diagnosticCode,
 	formatDiagnostic,
 	formatDiagnosticBlock,
+	isErrorDiagnostic,
 	isReportableDiagnostic,
 	sanitize,
 	severityLabel,
@@ -116,6 +117,27 @@ describe("formatDiagnosticBlock", () => {
 		const diagnostics = [diagnostic({ severity: 1 })];
 		expect(formatDiagnosticBlock("tsc", diagnostics, "src/a.ts")?.header).toBe("tsc src/a.ts");
 		expect(formatDiagnosticBlock("tsc", diagnostics)?.header).toBe("tsc diagnostics:");
+	});
+
+	it("filters out warnings when errorsOnly is set", () => {
+		expect(isErrorDiagnostic(diagnostic({ severity: 1 }))).toBe(true);
+		expect(isErrorDiagnostic(diagnostic())).toBe(true);
+		expect(isErrorDiagnostic(diagnostic({ severity: 2 }))).toBe(false);
+		expect(
+			formatDiagnosticBlock("basedpyright", [diagnostic({ severity: 2 })], "src/a.py", {
+				errorsOnly: true,
+			}),
+		).toBeUndefined();
+		const block = formatDiagnosticBlock(
+			"basedpyright",
+			[diagnostic({ severity: 2, message: "warn" }), diagnostic({ severity: 1, message: "err" })],
+			"src/a.py",
+			{ errorsOnly: true },
+		);
+		expect(block?.errors).toBe(1);
+		expect(block?.warnings).toBe(0);
+		expect(block?.body).toContain("err");
+		expect(block?.body).not.toContain("warn");
 	});
 });
 

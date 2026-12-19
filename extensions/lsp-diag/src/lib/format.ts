@@ -48,6 +48,14 @@ export function formatDiagnostic(diagnostic: LspDiagnostic): string {
   return `  ${line}:${col}  ${severityLabel(diagnostic.severity)}  ${message}${diagnosticCode(diagnostic.code)}`;
 }
 
+export function isErrorDiagnostic(diagnostic: LspDiagnostic): boolean {
+  return (
+    !!diagnostic &&
+    typeof diagnostic === "object" &&
+    (diagnostic.severity === 1 || diagnostic.severity === undefined)
+  );
+}
+
 export function isReportableDiagnostic(diagnostic: LspDiagnostic): boolean {
   return (
     !!diagnostic &&
@@ -63,13 +71,20 @@ export interface DiagnosticBlock {
   warnings: number;
 }
 
+export interface FormatDiagnosticOptions {
+  /** Only report errors (severity 1 or unspecified); drop warning-only noise. */
+  errorsOnly?: boolean;
+}
+
 export function formatDiagnosticBlock(
   binary: string,
   diagnostics: LspDiagnostic[],
   filePath?: string,
+  options?: FormatDiagnosticOptions,
 ): DiagnosticBlock | undefined {
   if (!Array.isArray(diagnostics)) return undefined;
-  const filtered = diagnostics.filter(isReportableDiagnostic);
+  const predicate = options?.errorsOnly ? isErrorDiagnostic : isReportableDiagnostic;
+  const filtered = diagnostics.filter(predicate);
   if (filtered.length === 0) return undefined;
 
   filtered.sort(

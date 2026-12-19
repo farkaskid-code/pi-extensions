@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+- Pre-warm the language server in the background on the first `read` of a matching source file so it is initialized before the first `write`/`edit`.
+- Raised the warm inline diagnostic wait budget (`INLINE_DIAG_BUDGET_MS = 1500ms`) so diagnostics land inline inside `write`/`edit` tool results instead of firing late steer messages.
+- Dropped stale late steers when the file has been edited again or when the model already ran a CLI type checker (`tsc`, `basedpyright`, etc.) via `bash` while background diagnostics were in flight.
+- Report errors only (`errorsOnly: true`) in `lsp-diag` to avoid warning-only churn (e.g. `basedpyright` stylistic warnings).
+
 ## 0.2.2
 
 - `lsp` navigation tool (`src/nav.ts`) now explicitly rejects directory paths and missing files with actionable messages instead of falling through to `"No LSP server available"`.
