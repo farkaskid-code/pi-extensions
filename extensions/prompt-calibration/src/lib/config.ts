@@ -7,12 +7,16 @@ export interface PromptCalibrationConfigPatch {
   piDocs?: boolean;
   guidelines?: string;
   guidelinesFile?: string;
+  guidelinesDir?: string;
+  activeGuidelines?: string;
 }
 
 export interface PromptCalibrationConfig {
   piDocs: boolean;
   guidelines?: string;
   guidelinesFile?: string;
+  guidelinesDir?: string;
+  activeGuidelines?: string;
 }
 
 export const DEFAULT_CONFIG: PromptCalibrationConfig = {
@@ -31,6 +35,12 @@ export function normalizeConfigPatch(raw: unknown): PromptCalibrationConfigPatch
   if (typeof obj.guidelinesFile === "string" && obj.guidelinesFile.trim()) {
     patch.guidelinesFile = obj.guidelinesFile.trim();
   }
+  if (typeof obj.guidelinesDir === "string" && obj.guidelinesDir.trim()) {
+    patch.guidelinesDir = obj.guidelinesDir.trim();
+  }
+  if (typeof obj.activeGuidelines === "string" && obj.activeGuidelines.trim()) {
+    patch.activeGuidelines = obj.activeGuidelines.trim();
+  }
 
   return patch;
 }
@@ -46,6 +56,12 @@ export function envConfigPatch(
 
   const file = env.PI_PROMPT_CALIBRATION_GUIDELINES_FILE?.trim();
   if (file) patch.guidelinesFile = file;
+
+  const dir = env.PI_PROMPT_CALIBRATION_GUIDELINES_DIR?.trim();
+  if (dir) patch.guidelinesDir = dir;
+
+  const active = env.PI_PROMPT_CALIBRATION_ACTIVE_GUIDELINES?.trim();
+  if (active) patch.activeGuidelines = active;
 
   return patch;
 }
@@ -70,6 +86,8 @@ export function mergeConfig(
       merged.guidelinesFile = patch.guidelinesFile;
       delete merged.guidelines;
     }
+    if (patch.guidelinesDir !== undefined) merged.guidelinesDir = patch.guidelinesDir;
+    if (patch.activeGuidelines !== undefined) merged.activeGuidelines = patch.activeGuidelines;
   }
 
   return merged;

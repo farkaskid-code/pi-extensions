@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 - 2026-12-16
+
+- Added guidelines variant directory support (`guidelinesDir`, default
+  `~/.pi/agent/guidelines/`) and `/guidelines` command to list, cycle
+  (`next`/`prev`), select by name, disable (`off`), or reload (`reload`)
+  variants during a session.
+- Added `activeGuidelines` config and `PI_PROMPT_CALIBRATION_GUIDELINES_DIR` /
+  `PI_PROMPT_CALIBRATION_ACTIVE_GUIDELINES` env overrides.
+
 ## 0.2.0 - 2026-12-16
 
 - Default guidelines changed to the concise ship-clean-work nudge:
