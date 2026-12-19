@@ -12,7 +12,7 @@
  * in `src/lib/nav.ts`; the client and process pool are shared with diagnostics.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -30,9 +30,9 @@ const NAV_ACTIONS = ["outline", "definition", "references", "hover"] as const;
 
 const NavParams = Type.Object({
   action: StringEnum(NAV_ACTIONS),
-  path: Type.String({ description: "File path (relative to cwd or absolute)" }),
+  path: Type.String({ description: "Path to a source file (relative to cwd or absolute; must be a file, not a directory)" }),
   symbol: Type.Optional(
-    Type.String({ description: "Symbol name (required for definition, references, hover)" }),
+    Type.String({ description: "Symbol or Class.member name in the file (required for definition, references, hover)" }),
   ),
   line: Type.Optional(Type.Number({ description: "1-indexed line hint when symbol appears multiple times" })),
 });
@@ -76,7 +76,7 @@ export default function (pi: ExtensionAPI) {
       "Semantic code navigation via language server: file symbol outline, go-to-definition, find-references, or hover type info.",
     promptSnippet: "Semantic code navigation (outline, definition, references, hover) via LSP",
     promptGuidelines: [
-      "Use lsp for semantic navigation (file outline, definitions, references, hover types) on typed codebases instead of reading whole files or filtering noisy rg matches.",
+      "Use lsp on typed codebases for file outlines, definitions, references, and hover types instead of reading whole files or filtering noisy rg matches; trust its file:line and type results directly.",
     ],
     parameters: NavParams,
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
@@ -109,6 +109,16 @@ export default function (pi: ExtensionAPI) {
         : pool.shutdownSignal;
 
       const absolutePath = resolve(ctx.cwd, params.path);
+
+      try {
+        if (statSync(absolutePath).isDirectory()) {
+          return fail(`${params.path} is a directory; lsp requires a source file path (e.g. src/index.ts).`);
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+          return fail(`File not found: ${params.path}.`);
+        }
+      }
 
       let target;
       try {

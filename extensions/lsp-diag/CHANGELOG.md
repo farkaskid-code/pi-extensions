@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- `lsp` navigation tool (`src/nav.ts`) now explicitly rejects directory paths and missing files with actionable messages instead of falling through to `"No LSP server available"`.
+- `resolveSymbolPosition` (`src/lib/nav.ts`) now supports qualified `Container.member` symbols (e.g. `HtmlRenderer.render`, both on declarations inside a class/interface/namespace and on verbatim call sites like `html.render`, pointing LSP at the member identifier).
+- Tightened `lsp` tool prompt guidelines and parameter docs so models trust returned `file:line` / hover results without redundant file reads.
+
 ## 0.2.1
 
 - Removed `"package.json"` from `rootMarkers` of the `tsc` and `typescript` rules. Subpackage `package.json` files without a `tsconfig.json` were trapping `typescript-language-server` in single-file inferred projects and breaking cross-file references. The pool already falls back to `.pi/lsp.json`, `.git`, and cwd.
