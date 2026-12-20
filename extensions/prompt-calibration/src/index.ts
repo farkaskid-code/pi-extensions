@@ -31,6 +31,7 @@ import {
   DEFAULT_VARIANT,
   cycleVariant,
   listVariantNames,
+  normalizeGuidelines,
   resolveGuidelines,
 } from "./lib/guidelines.ts";
 
@@ -40,6 +41,7 @@ export default function (pi: ExtensionAPI) {
   let guidelinesDir = "";
   let variantNames: string[] = [];
   let activeVariant: string | undefined;
+  let guidelinesSource: "inline" | "file" | "variant" | "default" = "default";
   let guidelinesDisabled = false;
   let runtimeDocsOverride: boolean | undefined;
 
@@ -76,10 +78,13 @@ export default function (pi: ExtensionAPI) {
     const fileContent = config.guidelinesFile
       ? await readGuidelinesFile(config.guidelinesFile, cwd)
       : undefined;
+    const inline = normalizeGuidelines(config.guidelines);
+    const file = normalizeGuidelines(fileContent);
 
-    if (config.guidelines || fileContent) {
+    if (inline || file) {
       activeVariant = undefined;
-      guidelines = resolveGuidelines({ inline: config.guidelines, fileContent });
+      guidelines = resolveGuidelines({ inline, fileContent });
+      guidelinesSource = inline ? "inline" : "file";
       return;
     }
 
@@ -94,6 +99,7 @@ export default function (pi: ExtensionAPI) {
       ? await readGuidelineVariant(guidelinesDir, preferred)
       : undefined;
     guidelines = resolveGuidelines({ variantContent });
+    guidelinesSource = preferred && normalizeGuidelines(variantContent) ? "variant" : "default";
   }
 
   async function selectVariant(
@@ -111,16 +117,24 @@ export default function (pi: ExtensionAPI) {
     activeVariant = name;
     guidelinesDisabled = false;
     guidelines = resolveGuidelines({ variantContent: content });
-    ctx.ui.notify(`prompt-calibration: guidelines variant "${name}"`, "info");
+    guidelinesSource = normalizeGuidelines(content) ? "variant" : "default";
+    if (guidelinesSource === "variant") {
+      ctx.ui.notify(`prompt-calibration: guidelines variant "${name}"`, "info");
+    } else {
+      ctx.ui.notify(
+        `prompt-calibration: guidelines variant "${name}" is empty; using default`,
+        "warning",
+      );
+    }
   }
 
   function formatGuidelinesStatus(): string {
     if (guidelinesDisabled) return "prompt-calibration: guidelines disabled";
-    if (activeVariant) {
+    if (guidelinesSource === "variant") {
       return `prompt-calibration: guidelines variant "${activeVariant}" (available: ${variantNames.join(", ") || "(none)"})`;
     }
-    if (config.guidelines) return "prompt-calibration: guidelines from inline config";
-    if (config.guidelinesFile) return `prompt-calibration: guidelines from ${config.guidelinesFile}`;
+    if (guidelinesSource === "inline") return "prompt-calibration: guidelines from inline config";
+    if (guidelinesSource === "file") return `prompt-calibration: guidelines from ${config.guidelinesFile}`;
     return "prompt-calibration: guidelines default";
   }
 
@@ -128,7 +142,7 @@ export default function (pi: ExtensionAPI) {
     description: "Show, cycle, or select guidelines variants (next|prev|<name>|off|reload)",
     handler: async (args, ctx) => {
       const parts = args.trim().split(/\s+/).filter(Boolean);
-      const cmd = parts[0] ?? "";
+      const cmd = (parts[0] ?? "").toLowerCase();
 
       if (cmd === "" || cmd === "list") {
         ctx.ui.notify(formatGuidelinesStatus(), "info");
@@ -149,17 +163,8 @@ export default function (pi: ExtensionAPI) {
         return;
       }
       if (cmd === "reload") {
-        if (activeVariant) {
-          const content = await readGuidelineVariant(guidelinesDir, activeVariant);
-          if (content !== undefined) {
-            guidelines = resolveGuidelines({ variantContent: content });
-            guidelinesDisabled = false;
-            ctx.ui.notify(formatGuidelinesStatus(), "info");
-            return;
-          }
-        }
+        config = await loadPromptCalibrationConfig(ctx.cwd, ctx.isProjectTrusted());
         await loadGuidelines(ctx.cwd);
-        guidelinesDisabled = false;
         ctx.ui.notify(formatGuidelinesStatus(), "info");
         return;
       }
@@ -170,6 +175,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     config = await loadPromptCalibrationConfig(ctx.cwd, ctx.isProjectTrusted());
     guidelinesDisabled = false;
+    runtimeDocsOverride = undefined;
     await loadGuidelines(ctx.cwd);
   });
 

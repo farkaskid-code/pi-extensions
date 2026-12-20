@@ -1,4 +1,11 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  listGuidelineFiles,
+  resolveGuidelinesDir,
+} from "../extensions/prompt-calibration/src/lib/config-io.ts";
 import {
   DEFAULT_CONFIG,
   envConfigPatch,
@@ -129,6 +136,25 @@ describe("prompt-calibration guidelines", () => {
     expect(isVariantName("a/b")).toBe(false);
     expect(isVariantName("..")).toBe(false);
     expect(listVariantNames(["b.md", "a.md", "notes.txt", "../x.md"])).toEqual(["a", "b"]);
+  });
+
+  it("resolves guidelines dirs with tilde expansion and cwd-relative paths", () => {
+    expect(resolveGuidelinesDir("~/guidelines", "/work")).toBe(join(homedir(), "guidelines"));
+    expect(resolveGuidelinesDir("~/guidelines", "/work")).not.toContain("~");
+    expect(resolveGuidelinesDir("guidelines", "/work")).toBe("/work/guidelines");
+    expect(resolveGuidelinesDir("/abs/guidelines", "/work")).toBe("/abs/guidelines");
+  });
+
+  it("lists guideline files but skips directories", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-guidelines-"));
+    try {
+      await writeFile(join(dir, "a.md"), "a");
+      await writeFile(join(dir, "notes.txt"), "n");
+      await mkdir(join(dir, "dir.md"));
+      expect((await listGuidelineFiles(dir)).sort()).toEqual(["a.md", "notes.txt"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("cycles variants with wrap-around", () => {

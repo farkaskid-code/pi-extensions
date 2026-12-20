@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 - 2026-12-16
+
+- `/guidelines reload` now reloads config from disk and refreshes the variant
+  list, and preserves the disabled state.
+- Reset the `/pi-docs` runtime override on `session_start`.
+- Expand a leading `~/` in `guidelinesDir` and `guidelinesFile` paths.
+- Track the resolved guidelines source so status output no longer reports a
+  missing/empty file as active; empty files no longer fall through to variants.
+- `/guidelines` subcommands are case-insensitive; variant listing skips
+  directories.
+
 ## 0.3.0 - 2026-12-16
 
 - Added guidelines variant directory support (`guidelinesDir`, default

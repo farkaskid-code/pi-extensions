@@ -45,11 +45,20 @@ export async function loadPromptCalibrationConfig(
   return mergeConfig(globalPatch, projectPatch, envConfigPatch(process.env));
 }
 
+function expandHome(filePath: string): string {
+  if (filePath === "~") return homedir();
+  if (filePath.startsWith("~/") || filePath.startsWith("~\\")) {
+    return join(homedir(), filePath.slice(2));
+  }
+  return filePath;
+}
+
 export async function readGuidelinesFile(
   filePath: string,
   cwd: string,
 ): Promise<string | undefined> {
-  const resolved = isAbsolute(filePath) ? filePath : resolve(cwd, filePath);
+  const expanded = expandHome(filePath);
+  const resolved = isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
   try {
     return await readFile(resolved, "utf8");
   } catch {
@@ -65,13 +74,15 @@ function defaultGuidelinesDir(): string {
 /** Resolve the guidelines variant directory (defaults to `~/.pi/agent/guidelines`). */
 export function resolveGuidelinesDir(dir: string | undefined, cwd: string): string {
   if (!dir) return defaultGuidelinesDir();
-  return isAbsolute(dir) ? dir : resolve(cwd, dir);
+  const expanded = expandHome(dir);
+  return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
 }
 
-/** List `.md` entries in the guidelines directory (empty on missing/unreadable dir). */
+/** List non-directory entries in the guidelines directory (empty on missing/unreadable dir). */
 export async function listGuidelineFiles(dir: string): Promise<string[]> {
   try {
-    return await readdir(dir);
+    const entries = await readdir(dir, { withFileTypes: true });
+    return entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name);
   } catch {
     return [];
   }
