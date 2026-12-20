@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 - 2026-12-20
+
+Removed bash output compaction. Pi already bounds bash output (last 2000 lines / 50 KB, full output saved to a temp file), so guard's extra compaction layer was redundant for correctness and added disk writes plus hidden middle context.
+
+- Deleted `src/lib/output.ts` and its tests; moved `stripAnsi`/`isSignalLine` into `loop.ts` for error fingerprints.
+- `tool_result` now only appends stuck-loop nudges (still preserving `structuredContent`).
+- Removed output-compaction limits from `limits.ts`.
+- Loop detection improvements: removed the stale `errorStreak` map (`same_error_repeat` now uses the current window count), `read_repeat` only counts consecutive reads (reset by any non-read tool result), fingerprints normalize line/column locations, hex addresses, PIDs, and ports, nudges include the concrete error/path, and tracker maps are capped at 200 keys.
+
+## 0.3.0 - 2026-12-20
+
+Simplified guard into a lightweight obvious-mistake check instead of an adversarial security filter.
+
+- Removed redirect-provenance tokenizer (`tokenizeRich`), wrapper arg-flag edge-case handling, and the adversarial redirect regression suite.
+- `shell.ts` now uses a simple quote-aware tokenizer/segment splitter with basic redirect stripping, common wrapper unwrapping, and heredoc-body skipping.
+- Kept the same Tier 1 hard blocks and Tier 2 confirmations, with positional matching and `/tmp/...` recursive-delete auto-allow.
+- Fixed `chmod 644 777` false positive by checking the mode positional argument.
+- Preserved `structuredContent` when `tool_result` replaces content (bash compaction / loop nudges).
+- Guarded the allow-path UI notification against stale UI contexts.
+- Threat model updated: best-effort obvious-mistake guard, not a security boundary; unusual shell syntax may bypass it.
+
 ## 0.2.2 - 2026-12-15
 
 Fixed further redirect-screening bypasses found in review of the 0.2.1 fix:

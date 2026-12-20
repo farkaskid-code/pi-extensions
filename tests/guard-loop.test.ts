@@ -19,6 +19,13 @@ describe("loop normalization helpers", () => {
 		expect(errorFingerprint("Command exited with code 1")).toBeNull();
 		expect(errorFingerprint("")).toBeNull();
 	});
+
+	it("normalizes line/column locations, hex addresses, pids, and ports in fingerprints", () => {
+		const a = "Error at src/a.ts:12:34 (0xdeadbeef) pid 1234 port 3000";
+		const b = "Error at src/a.ts:99:7 (0x1234abcd) pid 9876 port 8080";
+		expect(errorFingerprint(a)).toBe(errorFingerprint(b));
+		expect(errorFingerprint(a)).toContain("src/a.ts:<loc>");
+	});
 });
 
 describe("LoopTracker", () => {
@@ -135,6 +142,42 @@ describe("LoopTracker", () => {
 		expect(doRead()).toBeNull();
 		expect(doRead()).toBeNull();
 		expect(doRead()?.kind).toBe("read_repeat");
+	});
+
+	it("resets read_repeat after any non-read tool result", () => {
+		const tracker = new LoopTracker();
+		const doRead = () =>
+			tracker.record({
+				toolName: "read",
+				input: { path: "src/bar.ts", offset: 1, limit: 50 },
+				text: "const x = 1;",
+				isError: false,
+			});
+
+		expect(doRead()).toBeNull();
+		expect(
+			tracker.record({ toolName: "bash", input: { command: "ls" }, text: "a.ts", isError: false }),
+		).toBeNull();
+		expect(doRead()).toBeNull();
+		expect(doRead()).toBeNull();
+		expect(doRead()?.kind).toBe("read_repeat");
+	});
+
+	it("alerts same_error_repeat based on the current window count after old errors age out", () => {
+		const tracker = new LoopTracker({ errorWindow: 4 });
+		const fail = (command: string, text: string) =>
+			tracker.record({ toolName: "bash", input: { command }, text, isError: true });
+
+		expect(fail("a", "Error: boom happened")).toBeNull();
+		expect(fail("b", "Error: boom happened")).toBeNull();
+		expect(fail("c", "Error: boom happened")?.kind).toBe("same_error_repeat");
+
+		// Push the old errors out of the window, then rebuild the same fingerprint.
+		expect(fail("d", "Error: other thing")).toBeNull();
+		expect(fail("e", "Error: other thing")).toBeNull();
+		expect(fail("f", "Error: boom happened")).toBeNull();
+		expect(fail("g", "Error: boom happened")).toBeNull();
+		expect(fail("h", "Error: boom happened")?.kind).toBe("same_error_repeat");
 	});
 
 	it("reset clears all tracked counters", () => {

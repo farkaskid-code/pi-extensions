@@ -1,11 +1,15 @@
 /**
- * Pure bash safety rules and tiered command screening.
+ * Lightweight bash safety rules and tiered command screening.
+ *
+ * This is a best-effort obvious-mistake guard, not a security boundary.
+ * Unusual shell syntax may bypass it; that is an accepted tradeoff for keeping
+ * the rules small and low-false-positive.
  *
  * - Tier 1 (block): unrecoverable / destructive classes — never prompted.
  * - Tier 2 (confirm): risky-but-plausible classes — confirm interactively,
  *   fail closed in headless sessions.
- * - Concrete `/tmp/...` recursive deletes (no globs, no symlink tricks) are
- *   auto-allowed with a notification flag.
+ * - Concrete `/tmp/...` recursive deletes (no globs, no `..`) are auto-allowed
+ *   with a notification flag.
  */
 
 import { SNIPPET_MAX_CHARS } from "./limits.ts";
@@ -15,20 +19,19 @@ import {
 	SHELLS,
 	SYSTEMCTL_ARG_FLAGS,
 	allSegments,
+	base,
 	effectiveCommands,
 	tokenize,
-	tokenizeRich,
-	unwrapPrefix,
+	unwrapHead,
 } from "./shell.ts";
 
 /** Absolute paths (and glob expansions of them) whose recursive deletion is unrecoverable. */
 export const CRITICAL_TARGET =
-	/^(\/|\/\*|~|~\/?|~\/\*|\$HOME\/?|\$\{HOME\}\/?|\$HOME\/\*|\/(home|root|usr|etc|var|boot|bin|sbin|lib|lib64|opt|srv|dev|proc|sys|mnt|media)(\/\*?)?)$/;
+	/^(\/|\/\*|~|~\/?|~\/\*|\$HOME\/?|\$HOME\/\*|\$\{HOME\}\/?|\$\{HOME\}\/\*|\/(home|root|usr|etc|var|boot|bin|sbin|lib|lib64|opt|srv|dev|proc|sys|mnt|media)(\/\*?)?)$/;
 
 export const TMP_ROOT = "/tmp/";
 
 const FORK_BOMB = /:\(\)\s*\{[^}]*\|:&\s*\}/;
-const FETCHER = /\b(curl|wget)\b/;
 
 export interface Rule {
 	label: string;
@@ -96,17 +99,14 @@ export function isRecursiveRm(c: string): boolean {
 }
 
 /**
- * A concrete path strictly inside /tmp. Globs are rejected because the shell
- * expands them through symlinks; a trailing slash or a "."/".." component is
- * rejected because the kernel resolves those through symlinks too, so
- * `rm -rf /tmp/x/` with `x -> ~` would delete the home directory.
+ * A concrete path strictly inside /tmp. Globs and `..` components are rejected;
+ * trailing slashes are fine.
  */
 export const isPlainTmpPath = (a: string): boolean =>
 	a.startsWith(TMP_ROOT) &&
 	a.length > TMP_ROOT.length &&
-	!a.endsWith("/") &&
 	!/[*?[\]{}]/.test(a) &&
-	!a.split("/").some((p) => p === "." || p === "..");
+	!a.split("/").includes("..");
 
 /** Every target is a concrete /tmp path (not /tmp itself, no globs, no symlink tricks). */
 export function onlyTempTargets(c: string): boolean {
@@ -233,7 +233,8 @@ export const RULES: Rule[] = [
 	{
 		label: "chmod/chown 777",
 		tier: 2,
-		match: (c) => /^(chmod|chown)\b/.test(c) && /\b0?777\b/.test(c),
+		match: (c) =>
+			/^(chmod|chown)\b/.test(c) && /^0?777$/.test(positionalArgs(c)[0] ?? ""),
 	},
 	{
 		label: "kill -9 / SIGKILL",
@@ -268,15 +269,18 @@ export const RULES: Rule[] = [
 export function structuralChecks(raw: string): string | null {
 	if (FORK_BOMB.test(raw)) return "fork bomb";
 	const segs = allSegments(raw);
-	for (let i = 0; i < segs.length; i++) {
+	for (let i = 1; i < segs.length; i++) {
 		// Only a real pipe feeds a shell: `curl ... | bash`. `curl -o f && bash f` is a
 		// legitimate download-then-run pattern and must pass.
 		if (segs[i].sep !== "|" && segs[i].sep !== "|&") continue;
-		const words = unwrapPrefix(tokenizeRich(segs[i].text));
-		if (!words.length || !SHELLS.has(words[0].text)) continue;
+		const words = unwrapHead(tokenize(segs[i].text));
+		if (!words.length || !SHELLS.has(base(words[0]))) continue;
 		// Walk backwards only through the pipeline feeding this shell.
 		for (let j = i; j > 0 && (segs[j].sep === "|" || segs[j].sep === "|&"); j--) {
-			if (FETCHER.test(segs[j - 1].text)) return "remote script piped into a shell";
+			const prev = unwrapHead(tokenize(segs[j - 1].text));
+			if (prev.length && /^(curl|wget)$/.test(base(prev[0]))) {
+				return "remote script piped into a shell";
+			}
 		}
 	}
 	return null;

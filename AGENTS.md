@@ -26,11 +26,11 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 - TUI rendering cannot be verified headless; after changes, run it interactively and look at the panel.
 
 ### guard
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `limits.ts`, `shell.ts`, `rules.ts`, `output.ts`, `loop.ts`). Sibling imports use explicit `.ts` extensions.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `limits.ts`, `shell.ts`, `rules.ts`, `loop.ts`). Sibling imports use explicit `.ts` extensions.
 - Pure `tool_call` + `tool_result` interception; zero tools, zero prompt tokens.
-- Matching is positional, not substring. Test rule changes with adversarial inputs (`bash -c "rm -rf x"` must be caught; `rg "rm -rf"` must not).
+- Lightweight obvious-mistake guard, not a security boundary: unusual shell syntax may bypass it. Matching is positional, not substring (`bash -c "rm -rf x"` must be caught; `rg "rm -rf"` must not).
 - Must fail closed when no UI is available (headless/RPC).
-- `tool_result` compacts oversized `bash` output (saving full output to `/tmp/pi-guard` or reusing Pi's `fullOutputPath`) and appends a steering nudge (never a hard block) when a stuck retry loop triggers.
+- `tool_result` appends a steering nudge (never a hard block) when a stuck retry loop triggers. Bash output truncation is left to Pi.
 
 ### lsp-diag
 - Spawns stdio LSP processes; lifecycle is lazy with eviction/backoff/idle-close.
@@ -56,7 +56,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, output compaction, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), prompt-calibration (config, docs toggle, guidelines), and awareness (status line, line-numbered reads).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), prompt-calibration (config, docs toggle, guidelines), and awareness (status line, line-numbered reads).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 
