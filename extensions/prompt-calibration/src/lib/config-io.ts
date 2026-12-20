@@ -1,11 +1,11 @@
 /**
  * Config loading (`~/.pi/agent/prompt-calibration.json` and trusted
- * `<cwd>/.pi/prompt-calibration.json`) and guidelines file reading.
+ * `<cwd>/.pi/prompt-calibration.json`) and calibration profiles file I/O.
  */
 
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   envConfigPatch,
   mergeConfig,
@@ -13,13 +13,32 @@ import {
   type PromptCalibrationConfig,
   type PromptCalibrationConfigPatch,
 } from "./config.ts";
-import { isVariantName } from "./guidelines.ts";
+import {
+  emptyProfilesFile,
+  normalizeProfilesFile,
+  type ProfilesFile,
+} from "./profiles.ts";
 
 export const PROJECT_CONFIG_REL = join(".pi", "prompt-calibration.json");
 
+function agentDir(): string {
+  return process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+}
+
 function globalConfigPath(): string {
-  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
-  return join(agentDir, "prompt-calibration.json");
+  return join(agentDir(), "prompt-calibration.json");
+}
+
+function defaultProfilesPath(): string {
+  return join(agentDir(), "calibration-profiles.json");
+}
+
+function expandHome(filePath: string): string {
+  if (filePath === "~") return homedir();
+  if (filePath.startsWith("~/") || filePath.startsWith("~\\")) {
+    return join(homedir(), filePath.slice(2));
+  }
+  return filePath;
 }
 
 async function readPatch(path: string): Promise<PromptCalibrationConfigPatch> {
@@ -45,58 +64,145 @@ export async function loadPromptCalibrationConfig(
   return mergeConfig(globalPatch, projectPatch, envConfigPatch(process.env));
 }
 
-function expandHome(filePath: string): string {
-  if (filePath === "~") return homedir();
-  if (filePath.startsWith("~/") || filePath.startsWith("~\\")) {
-    return join(homedir(), filePath.slice(2));
-  }
-  return filePath;
-}
-
-export async function readGuidelinesFile(
-  filePath: string,
-  cwd: string,
-): Promise<string | undefined> {
-  const expanded = expandHome(filePath);
-  const resolved = isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
-  try {
-    return await readFile(resolved, "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
-function defaultGuidelinesDir(): string {
-  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
-  return join(agentDir, "guidelines");
-}
-
-/** Resolve the guidelines variant directory (defaults to `~/.pi/agent/guidelines`). */
-export function resolveGuidelinesDir(dir: string | undefined, cwd: string): string {
-  if (!dir) return defaultGuidelinesDir();
-  const expanded = expandHome(dir);
+/** Resolve the profiles file path (defaults to `~/.pi/agent/calibration-profiles.json`). */
+export function resolveProfilesFile(profilesFile: string | undefined, cwd: string): string {
+  if (!profilesFile) return defaultProfilesPath();
+  const expanded = expandHome(profilesFile);
   return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
 }
 
-/** List non-directory entries in the guidelines directory (empty on missing/unreadable dir). */
-export async function listGuidelineFiles(dir: string): Promise<string[]> {
+export interface ProfilesStat {
+  exists: boolean;
+  mtimeMs?: number;
+  size?: number;
+  error?: string;
+}
+
+export async function statProfilesFile(path: string): Promise<ProfilesStat> {
   try {
-    const entries = await readdir(dir, { withFileTypes: true });
-    return entries.filter((entry) => !entry.isDirectory()).map((entry) => entry.name);
-  } catch {
-    return [];
+    const info = await stat(path);
+    return { exists: true, mtimeMs: info.mtimeMs, size: info.size };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return { exists: false };
+    const message = err instanceof Error ? err.message : String(err);
+    return { exists: false, error: message };
   }
 }
 
-/** Read a single variant by name; rejects path traversal and missing files. */
-export async function readGuidelineVariant(
-  dir: string,
-  name: string,
-): Promise<string | undefined> {
-  if (!isVariantName(name)) return undefined;
-  try {
-    return await readFile(join(dir, `${name}.md`), "utf8");
-  } catch {
-    return undefined;
+export interface LoadedProfiles {
+  file: ProfilesFile;
+  warnings: string[];
+  exists: boolean;
+  mtimeMs?: number;
+  size?: number;
+}
+
+export async function loadProfilesFile(path: string): Promise<LoadedProfiles> {
+  const info = await statProfilesFile(path);
+  if (!info.exists) {
+    return {
+      file: emptyProfilesFile(),
+      warnings: info.error ? [`failed to stat profiles file ${path}: ${info.error}`] : [],
+      exists: false,
+    };
   }
+  try {
+    const text = await readFile(path, "utf8");
+    const parsed = JSON.parse(text);
+    const { file, warnings } = normalizeProfilesFile(parsed);
+    return { file, warnings, exists: true, mtimeMs: info.mtimeMs, size: info.size };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      file: emptyProfilesFile(),
+      warnings: [`failed to read profiles file ${path}: ${message}`],
+      exists: true,
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+    };
+  }
+}
+
+export async function saveProfilesFile(path: string, file: ProfilesFile): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const temp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await writeFile(temp, `${JSON.stringify(file, null, 2)}\n`, "utf8");
+  try {
+    await rename(temp, path);
+  } catch (err) {
+    await unlink(temp).catch(() => {});
+    throw err;
+  }
+}
+
+export type UpdateDefaultResult = { ok: true } | { ok: false; error: string };
+
+/**
+ * Set or clear a model's default profile in the raw profiles file, preserving
+ * unknown fields. Refuses to overwrite invalid JSON.
+ */
+export async function updateDefaultInProfilesFile(
+  path: string,
+  modelKey: string,
+  profileName: string | undefined,
+): Promise<UpdateDefaultResult> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `cannot read profiles file ${path}: ${message}` };
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `profiles file is not valid JSON: ${message}` };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "profiles file must be a JSON object" };
+  }
+
+  const root = raw as Record<string, unknown>;
+  if (!root.models || typeof root.models !== "object" || Array.isArray(root.models)) {
+    return { ok: false, error: 'profiles file has no "models" object' };
+  }
+  const models = root.models as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(models, modelKey)) {
+    return { ok: false, error: `model "${modelKey}" not found in profiles file` };
+  }
+  const model = models[modelKey];
+  if (!model || typeof model !== "object" || Array.isArray(model)) {
+    return { ok: false, error: `model "${modelKey}" entry must be an object` };
+  }
+  const modelObj = model as Record<string, unknown>;
+
+  if (profileName !== undefined) {
+    const profiles = modelObj.profiles;
+    if (
+      !profiles ||
+      typeof profiles !== "object" ||
+      Array.isArray(profiles) ||
+      !Object.prototype.hasOwnProperty.call(profiles, profileName)
+    ) {
+      return {
+        ok: false,
+        error: `profile "${profileName}" not found for model "${modelKey}"`,
+      };
+    }
+    modelObj.default = profileName;
+  } else {
+    delete modelObj.default;
+  }
+
+  try {
+    await saveProfilesFile(path, root as unknown as ProfilesFile);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `failed to write profiles file: ${message}` };
+  }
+  return { ok: true };
 }

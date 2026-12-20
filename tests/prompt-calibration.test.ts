@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  listGuidelineFiles,
-  resolveGuidelinesDir,
+  loadProfilesFile,
+  resolveProfilesFile,
+  saveProfilesFile,
+  updateDefaultInProfilesFile,
 } from "../extensions/prompt-calibration/src/lib/config-io.ts";
 import {
   DEFAULT_CONFIG,
@@ -19,38 +21,32 @@ import {
   resolveDocsEnabled,
 } from "../extensions/prompt-calibration/src/lib/docs.ts";
 import {
-  DEFAULT_GUIDELINES,
-  cycleVariant,
-  isVariantName,
-  listVariantNames,
+  cycleProfile,
+  emptyProfilesFile,
+  isProfileName,
+  isThinkingLevel,
+  listProfileNames,
+  modelKey,
   normalizeGuidelines,
-  resolveGuidelines,
-} from "../extensions/prompt-calibration/src/lib/guidelines.ts";
+  normalizeProfilesFile,
+  resolveProfileSelection,
+} from "../extensions/prompt-calibration/src/lib/profiles.ts";
 
 describe("prompt-calibration config", () => {
   it("normalizes valid patches and ignores invalid fields", () => {
     expect(
       normalizeConfigPatch({
         piDocs: true,
-        guidelines: "  hi  ",
-        guidelinesFile: " g.md ",
-        guidelinesDir: " ~/.pi/agent/guidelines ",
-        activeGuidelines: " combined ",
+        profilesFile: " ~/.pi/agent/calibration-profiles.json ",
       }),
     ).toEqual({
       piDocs: true,
-      guidelines: "hi",
-      guidelinesFile: "g.md",
-      guidelinesDir: "~/.pi/agent/guidelines",
-      activeGuidelines: "combined",
+      profilesFile: "~/.pi/agent/calibration-profiles.json",
     });
     expect(
       normalizeConfigPatch({
         piDocs: "yes",
-        guidelines: "  ",
-        guidelinesFile: 42,
-        guidelinesDir: "  ",
-        activeGuidelines: 7,
+        profilesFile: "  ",
       }),
     ).toEqual({});
     expect(normalizeConfigPatch(null)).toEqual({});
@@ -61,30 +57,16 @@ describe("prompt-calibration config", () => {
     expect(envConfigPatch({ PI_PROMPT_CALIBRATION_DOCS: "1" })).toEqual({ piDocs: true });
     expect(envConfigPatch({ PI_PROMPT_CALIBRATION_DOCS: "off" })).toEqual({ piDocs: false });
     expect(envConfigPatch({ PI_PROMPT_CALIBRATION_DOCS: "maybe" })).toEqual({});
-    expect(envConfigPatch({ PI_PROMPT_CALIBRATION_GUIDELINES_FILE: " /tmp/g.md " })).toEqual({
-      guidelinesFile: "/tmp/g.md",
-    });
     expect(
-      envConfigPatch({
-        PI_PROMPT_CALIBRATION_GUIDELINES_DIR: " /tmp/guidelines ",
-        PI_PROMPT_CALIBRATION_ACTIVE_GUIDELINES: " combined ",
-      }),
-    ).toEqual({ guidelinesDir: "/tmp/guidelines", activeGuidelines: "combined" });
+      envConfigPatch({ PI_PROMPT_CALIBRATION_PROFILES_FILE: " /tmp/profiles.json " }),
+    ).toEqual({ profilesFile: "/tmp/profiles.json" });
   });
 
-  it("merges patches in precedence order and clears the other guidelines source", () => {
-    expect(mergeConfig({ piDocs: false, guidelinesFile: "a.md" }, { piDocs: true })).toEqual({
-      piDocs: true,
-      guidelinesFile: "a.md",
-    });
-    expect(mergeConfig({ guidelines: "inline" }, { guidelinesFile: "b.md" })).toEqual({
-      piDocs: false,
-      guidelinesFile: "b.md",
-    });
-    expect(mergeConfig({ guidelinesFile: "a.md" }, { guidelines: "inline" })).toEqual({
-      piDocs: false,
-      guidelines: "inline",
-    });
+  it("merges patches in precedence order", () => {
+    expect(mergeConfig({ piDocs: false }, { piDocs: true })).toEqual({ piDocs: true });
+    expect(
+      mergeConfig({ profilesFile: "a.json" }, { profilesFile: "b.json" }),
+    ).toEqual({ piDocs: false, profilesFile: "b.json" });
     expect(mergeConfig()).toEqual(DEFAULT_CONFIG);
   });
 });
@@ -118,53 +100,275 @@ describe("prompt-calibration docs toggle", () => {
   });
 });
 
-describe("prompt-calibration guidelines", () => {
-  it("normalizes and resolves guidelines", () => {
+describe("prompt-calibration profiles", () => {
+  const model = "anthropic/claude-sonnet-4-5";
+
+  it("builds model keys and validates names/levels", () => {
+    expect(modelKey({ provider: "anthropic", id: "claude-sonnet-4-5" })).toBe(model);
+    expect(modelKey({ provider: "openrouter", id: "anthropic/claude-sonnet-4-5" })).toBe(
+      "openrouter/anthropic/claude-sonnet-4-5",
+    );
+    expect(isProfileName("minimal-v3")).toBe(true);
+    expect(isProfileName("../evil")).toBe(false);
+    expect(isProfileName("a/b")).toBe(false);
+    expect(isProfileName("..")).toBe(false);
+    expect(isProfileName("__proto__")).toBe(false);
+    expect(isProfileName("constructor")).toBe(false);
+    expect(isThinkingLevel("high")).toBe(true);
+    expect(isThinkingLevel("turbo")).toBe(false);
     expect(normalizeGuidelines("  hello  ")).toBe("hello");
     expect(normalizeGuidelines("   ")).toBeUndefined();
     expect(normalizeGuidelines(42)).toBeUndefined();
-    expect(resolveGuidelines({ inline: " inline ", fileContent: "file" })).toBe("inline");
-    expect(resolveGuidelines({ fileContent: " file ", variantContent: "variant" })).toBe("file");
-    expect(resolveGuidelines({ variantContent: " variant " })).toBe("variant");
-    expect(resolveGuidelines({})).toBe(DEFAULT_GUIDELINES);
   });
 
-  it("validates and lists variant names", () => {
-    expect(isVariantName("minimal")).toBe(true);
-    expect(isVariantName("minimal-v3")).toBe(true);
-    expect(isVariantName("../evil")).toBe(false);
-    expect(isVariantName("a/b")).toBe(false);
-    expect(isVariantName("..")).toBe(false);
-    expect(listVariantNames(["b.md", "a.md", "notes.txt", "../x.md"])).toEqual(["a", "b"]);
+  it("normalizes a valid profiles file", () => {
+    const { file, warnings } = normalizeProfilesFile({
+      version: 1,
+      models: {
+        [model]: {
+          default: "minimal",
+          profiles: {
+            minimal: { guidelines: "  ship tight  ", thinkingLevel: "low" },
+            deep: { thinkingLevel: "high" },
+            bare: { guidelines: "only guidelines" },
+          },
+        },
+      },
+    });
+    expect(warnings).toEqual([]);
+    expect(file.models[model].default).toBe("minimal");
+    expect(file.models[model].profiles).toEqual({
+      minimal: { guidelines: "ship tight", thinkingLevel: "low" },
+      deep: { thinkingLevel: "high" },
+      bare: { guidelines: "only guidelines" },
+    });
+    expect(listProfileNames(file.models[model])).toEqual(["bare", "deep", "minimal"]);
   });
 
-  it("resolves guidelines dirs with tilde expansion and cwd-relative paths", () => {
-    expect(resolveGuidelinesDir("~/guidelines", "/work")).toBe(join(homedir(), "guidelines"));
-    expect(resolveGuidelinesDir("~/guidelines", "/work")).not.toContain("~");
-    expect(resolveGuidelinesDir("guidelines", "/work")).toBe("/work/guidelines");
-    expect(resolveGuidelinesDir("/abs/guidelines", "/work")).toBe("/abs/guidelines");
+  it("skips invalid entries and reports warnings", () => {
+    const { file, warnings } = normalizeProfilesFile({
+      version: 2,
+      models: {
+        "bad-key": { profiles: { a: { guidelines: "x" } } },
+        "provider/": { profiles: { a: { guidelines: "x" } } },
+        " /id": { profiles: { a: { guidelines: "x" } } },
+        [model]: {
+          default: "missing",
+          profiles: {
+            ok: { guidelines: "fine" },
+            "bad/name": { guidelines: "nope" },
+            empty: {},
+            badLevel: { guidelines: "x", thinkingLevel: "turbo" },
+            notObject: "nope",
+          },
+        },
+      },
+    });
+    expect(Object.keys(file.models)).toEqual([model]);
+    expect(Object.keys(file.models[model].profiles)).toEqual(["ok"]);
+    expect(file.models[model].default).toBeUndefined();
+    expect(warnings.length).toBeGreaterThanOrEqual(6);
+    expect(warnings.some((w) => w.includes("unsupported profiles version"))).toBe(true);
+    expect(warnings.some((w) => w.includes("bad-key"))).toBe(true);
+    expect(warnings.some((w) => w.includes("invalid thinkingLevel"))).toBe(true);
+    expect(warnings.some((w) => w.includes("unknown profile"))).toBe(true);
   });
 
-  it("lists guideline files but skips directories", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "pi-guidelines-"));
+  it("treats null thinkingLevel as absent and warns on non-string guidelines", () => {
+    const { file, warnings } = normalizeProfilesFile({
+      version: 1,
+      models: {
+        [model]: {
+          profiles: {
+            nullLevel: { guidelines: "ok", thinkingLevel: null },
+            badGuidelines: { guidelines: 42, thinkingLevel: "high" },
+            onlyBadGuidelines: { guidelines: 42 },
+          },
+        },
+      },
+    });
+    expect(file.models[model].profiles).toEqual({
+      nullLevel: { guidelines: "ok" },
+      badGuidelines: { thinkingLevel: "high" },
+    });
+    expect(warnings.some((w) => w.includes("ignoring guidelines"))).toBe(true);
+    expect(warnings.some((w) => w.includes("needs guidelines or thinkingLevel"))).toBe(true);
+  });
+
+  it("handles non-object input", () => {
+    expect(normalizeProfilesFile(null)).toEqual({ file: emptyProfilesFile(), warnings: [] });
+    expect(normalizeProfilesFile([]).warnings).toEqual(["profiles file must be a JSON object"]);
+    expect(normalizeProfilesFile({ models: [] }).warnings).toEqual([
+      'profiles "models" must be an object',
+    ]);
+  });
+
+  it("resolves session selection, explicit off, default, and none", () => {
+    const modelProfiles = {
+      default: "minimal",
+      profiles: {
+        minimal: { guidelines: "min" },
+        deep: { guidelines: "deep", thinkingLevel: "high" as const },
+      },
+    };
+    expect(resolveProfileSelection({ modelProfiles, sessionSelection: "deep" })).toEqual({
+      name: "deep",
+      profile: modelProfiles.profiles.deep,
+      source: "session",
+    });
+    expect(resolveProfileSelection({ modelProfiles, sessionSelection: null })).toEqual({
+      source: "off",
+    });
+    expect(resolveProfileSelection({ modelProfiles })).toEqual({
+      name: "minimal",
+      profile: modelProfiles.profiles.minimal,
+      source: "default",
+    });
+    expect(resolveProfileSelection({ modelProfiles, sessionSelection: "gone" })).toEqual({
+      name: "minimal",
+      profile: modelProfiles.profiles.minimal,
+      source: "default",
+    });
+    expect(resolveProfileSelection({ modelProfiles: undefined })).toEqual({ source: "none" });
+    expect(
+      resolveProfileSelection({
+        modelProfiles: { profiles: { minimal: { guidelines: "min" } } },
+      }),
+    ).toEqual({ source: "none" });
+  });
+
+  it("cycles profiles with wrap-around", () => {
+    const names = ["combined", "minimal", "minimal-v3"];
+    expect(cycleProfile(names, "minimal", "next")).toBe("minimal-v3");
+    expect(cycleProfile(names, "minimal-v3", "next")).toBe("combined");
+    expect(cycleProfile(names, "minimal", "prev")).toBe("combined");
+    expect(cycleProfile(names, "combined", "prev")).toBe("minimal-v3");
+    expect(cycleProfile(names, undefined, "next")).toBe("combined");
+    expect(cycleProfile(names, undefined, "prev")).toBe("minimal-v3");
+    expect(cycleProfile([], "minimal", "next")).toBeUndefined();
+  });
+
+});
+
+describe("prompt-calibration profiles file I/O", () => {
+  const model = "anthropic/claude-sonnet-4-5";
+
+  it("resolves profiles paths with tilde expansion and cwd-relative paths", () => {
+    expect(resolveProfilesFile("~/profiles.json", "/work")).toBe(join(homedir(), "profiles.json"));
+    expect(resolveProfilesFile("profiles.json", "/work")).toBe("/work/profiles.json");
+    expect(resolveProfilesFile("/abs/profiles.json", "/work")).toBe("/abs/profiles.json");
+  });
+
+  it("loads a missing file as empty", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-profiles-"));
     try {
-      await writeFile(join(dir, "a.md"), "a");
-      await writeFile(join(dir, "notes.txt"), "n");
-      await mkdir(join(dir, "dir.md"));
-      expect((await listGuidelineFiles(dir)).sort()).toEqual(["a.md", "notes.txt"]);
+      const loaded = await loadProfilesFile(join(dir, "missing.json"));
+      expect(loaded.exists).toBe(false);
+      expect(loaded.file).toEqual(emptyProfilesFile());
+      expect(loaded.warnings).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  it("cycles variants with wrap-around", () => {
-    const names = ["combined", "minimal", "minimal-v3"];
-    expect(cycleVariant(names, "minimal", "next")).toBe("minimal-v3");
-    expect(cycleVariant(names, "minimal-v3", "next")).toBe("combined");
-    expect(cycleVariant(names, "minimal", "prev")).toBe("combined");
-    expect(cycleVariant(names, "combined", "prev")).toBe("minimal-v3");
-    expect(cycleVariant(names, undefined, "next")).toBe("combined");
-    expect(cycleVariant(names, undefined, "prev")).toBe("minimal-v3");
-    expect(cycleVariant([], "minimal", "next")).toBeUndefined();
+  it("loads valid JSON and reports invalid JSON", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-profiles-"));
+    try {
+      const validPath = join(dir, "valid.json");
+      await writeFile(
+        validPath,
+        JSON.stringify({
+          version: 1,
+          models: { [model]: { profiles: { minimal: { guidelines: "min" } } } },
+        }),
+      );
+      const valid = await loadProfilesFile(validPath);
+      expect(valid.exists).toBe(true);
+      expect(valid.warnings).toEqual([]);
+      expect(valid.file.models[model].profiles.minimal.guidelines).toBe("min");
+
+      const invalidPath = join(dir, "invalid.json");
+      await writeFile(invalidPath, "{not json");
+      const invalid = await loadProfilesFile(invalidPath);
+      expect(invalid.exists).toBe(true);
+      expect(invalid.file).toEqual(emptyProfilesFile());
+      expect(invalid.warnings[0]).toContain("failed to read profiles file");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("saves profiles atomically and reloads them", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-profiles-"));
+    try {
+      const path = join(dir, "nested", "profiles.json");
+      await saveProfilesFile(path, {
+        version: 1,
+        models: { [model]: { profiles: { minimal: { guidelines: "min" } } } },
+      });
+      const loaded = await loadProfilesFile(path);
+      expect(loaded.warnings).toEqual([]);
+      expect(loaded.file.models[model].profiles.minimal.guidelines).toBe("min");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("saves and updates defaults while preserving unknown fields", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-profiles-"));
+    try {
+      const path = join(dir, "nested", "profiles.json");
+      await mkdir(join(dir, "nested"), { recursive: true });
+      await writeFile(
+        path,
+        JSON.stringify({
+          version: 1,
+          extra: "keep me",
+          models: {
+            [model]: {
+              profiles: {
+                minimal: { guidelines: "min" },
+                deep: { guidelines: "deep", thinkingLevel: "high" },
+              },
+            },
+          },
+        }),
+      );
+
+      expect(await updateDefaultInProfilesFile(path, model, "minimal")).toEqual({ ok: true });
+      let loaded = await loadProfilesFile(path);
+      expect(loaded.file.models[model].default).toBe("minimal");
+
+      expect(await updateDefaultInProfilesFile(path, model, undefined)).toEqual({ ok: true });
+      loaded = await loadProfilesFile(path);
+      expect(loaded.file.models[model].default).toBeUndefined();
+
+      const unknownProfile = await updateDefaultInProfilesFile(path, model, "missing");
+      expect(unknownProfile.ok).toBe(false);
+      const unknownModel = await updateDefaultInProfilesFile(path, "x/y", "minimal");
+      expect(unknownModel.ok).toBe(false);
+
+      const raw = JSON.parse(await readFile(path, "utf8"));
+      expect(raw.version).toBe(1);
+      expect(raw.extra).toBe("keep me");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to update invalid JSON or missing files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-profiles-"));
+    try {
+      const missing = await updateDefaultInProfilesFile(join(dir, "missing.json"), model, "minimal");
+      expect(missing.ok).toBe(false);
+
+      const invalidPath = join(dir, "invalid.json");
+      await writeFile(invalidPath, "{not json");
+      const invalid = await updateDefaultInProfilesFile(invalidPath, model, "minimal");
+      expect(invalid.ok).toBe(false);
+      expect(await readFile(invalidPath, "utf8")).toBe("{not json");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

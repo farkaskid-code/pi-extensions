@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0 - 2026-12-16
+
+- Replaced guidelines/variant-directory config with model-specific calibration
+  profiles (`guidelines` + optional `thinkingLevel`) in
+  `~/.pi/agent/calibration-profiles.json`.
+- No profile is active by default: no guidelines section is injected and the
+  thinking level is left untouched (stock Pi).
+- Added `/calibrate` command (`list`, `use`, `next`/`prev`, `off`, `default`,
+  `reload`, `schema`). Session selections are session-only; `default` persists
+  per model.
+- Profiles auto-reload when the file changes; `/calibrate default` writes
+  atomically and refuses to overwrite invalid JSON.
+- Removed `/guidelines`, `guidelines`/`guidelinesFile`/`guidelinesDir`/
+  `activeGuidelines` config fields, and their env overrides. Added
+  `profilesFile` / `PI_PROMPT_CALIBRATION_PROFILES_FILE`.
+- `/pi-docs` toggle is unchanged.
+
 ## 0.3.1 - 2026-12-16
 
 - `/guidelines reload` now reloads config from disk and refreshes the variant

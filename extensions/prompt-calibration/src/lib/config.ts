@@ -5,18 +5,12 @@
 
 export interface PromptCalibrationConfigPatch {
   piDocs?: boolean;
-  guidelines?: string;
-  guidelinesFile?: string;
-  guidelinesDir?: string;
-  activeGuidelines?: string;
+  profilesFile?: string;
 }
 
 export interface PromptCalibrationConfig {
   piDocs: boolean;
-  guidelines?: string;
-  guidelinesFile?: string;
-  guidelinesDir?: string;
-  activeGuidelines?: string;
+  profilesFile?: string;
 }
 
 export const DEFAULT_CONFIG: PromptCalibrationConfig = {
@@ -29,17 +23,8 @@ export function normalizeConfigPatch(raw: unknown): PromptCalibrationConfigPatch
   const patch: PromptCalibrationConfigPatch = {};
 
   if (typeof obj.piDocs === "boolean") patch.piDocs = obj.piDocs;
-  if (typeof obj.guidelines === "string" && obj.guidelines.trim()) {
-    patch.guidelines = obj.guidelines.trim();
-  }
-  if (typeof obj.guidelinesFile === "string" && obj.guidelinesFile.trim()) {
-    patch.guidelinesFile = obj.guidelinesFile.trim();
-  }
-  if (typeof obj.guidelinesDir === "string" && obj.guidelinesDir.trim()) {
-    patch.guidelinesDir = obj.guidelinesDir.trim();
-  }
-  if (typeof obj.activeGuidelines === "string" && obj.activeGuidelines.trim()) {
-    patch.activeGuidelines = obj.activeGuidelines.trim();
+  if (typeof obj.profilesFile === "string" && obj.profilesFile.trim()) {
+    patch.profilesFile = obj.profilesFile.trim();
   }
 
   return patch;
@@ -54,22 +39,13 @@ export function envConfigPatch(
   if (docs === "1" || docs === "true" || docs === "on") patch.piDocs = true;
   else if (docs === "0" || docs === "false" || docs === "off") patch.piDocs = false;
 
-  const file = env.PI_PROMPT_CALIBRATION_GUIDELINES_FILE?.trim();
-  if (file) patch.guidelinesFile = file;
-
-  const dir = env.PI_PROMPT_CALIBRATION_GUIDELINES_DIR?.trim();
-  if (dir) patch.guidelinesDir = dir;
-
-  const active = env.PI_PROMPT_CALIBRATION_ACTIVE_GUIDELINES?.trim();
-  if (active) patch.activeGuidelines = active;
+  const profilesFile = env.PI_PROMPT_CALIBRATION_PROFILES_FILE?.trim();
+  if (profilesFile) patch.profilesFile = profilesFile;
 
   return patch;
 }
 
-/**
- * Merge patches in precedence order (global, project, env). A patch that sets
- * `guidelines` clears `guidelinesFile` and vice versa, so the last source wins.
- */
+/** Merge patches in precedence order (global, project, env). */
 export function mergeConfig(
   ...patches: Array<PromptCalibrationConfigPatch | undefined>
 ): PromptCalibrationConfig {
@@ -78,16 +54,7 @@ export function mergeConfig(
   for (const patch of patches) {
     if (!patch) continue;
     if (patch.piDocs !== undefined) merged.piDocs = patch.piDocs;
-    if (patch.guidelines !== undefined) {
-      merged.guidelines = patch.guidelines;
-      delete merged.guidelinesFile;
-    }
-    if (patch.guidelinesFile !== undefined) {
-      merged.guidelinesFile = patch.guidelinesFile;
-      delete merged.guidelines;
-    }
-    if (patch.guidelinesDir !== undefined) merged.guidelinesDir = patch.guidelinesDir;
-    if (patch.activeGuidelines !== undefined) merged.activeGuidelines = patch.activeGuidelines;
+    if (patch.profilesFile !== undefined) merged.profilesFile = patch.profilesFile;
   }
 
   return merged;

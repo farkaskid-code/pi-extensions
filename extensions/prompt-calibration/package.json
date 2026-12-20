@@ -1,8 +1,8 @@
 {
   "name": "pi-prompt-calibration",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
-  "description": "Prompt calibration: inject configurable guidelines and toggle Pi documentation in the system prompt.",
+  "description": "Prompt calibration: model-specific guidelines + thinking-level profiles and a Pi documentation toggle.",
   "keywords": ["pi-package"],
   "pi": {
     "extensions": ["./src/index.ts"]

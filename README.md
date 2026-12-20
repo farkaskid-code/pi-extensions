@@ -10,7 +10,7 @@ Personal [Pi](https://pi.dev) coding-agent extensions, developed here and instal
 | `extensions/guard` | Lightweight bash mistake guard (hard blocks / confirm) and stuck-loop detection |
 | `extensions/lsp-diag` | Runs language servers after write/edit tool calls; appends diagnostics to tool results. Second toggleable extension adds an `lsp` navigation tool (outline, definition, references, hover) sharing the same server pool |
 | `extensions/delegate` | Configurable `delegate` tool: spawns fresh headless Pi workers (`--mode json`) with bounded depth and concurrency |
-| `extensions/prompt-calibration` | Prompt calibration: injects configurable guidelines and toggles the built-in Pi docs section (off by default) |
+| `extensions/prompt-calibration` | Prompt calibration: model-specific guidelines + thinking-level profiles and a toggle for the built-in Pi docs section (off by default) |
 | `extensions/awareness` | Model awareness: per-turn status footer (turn, context, tokens, elapsed) and line-numbered `read` output |
 
 ## Layout

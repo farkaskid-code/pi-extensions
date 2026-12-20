@@ -44,10 +44,13 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 - Recursion is bounded by `PI_DELEGATE_DEPTH` / `PI_DELEGATE_MAX_DEPTH`: leaf workers skip registering the tool at load time (zero prompt tokens inside subagents). Concurrency is bounded by an abort-aware `Semaphore`.
 
 ### prompt-calibration
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `docs.ts`, `guidelines.ts`). Sibling imports use explicit `.ts` extensions.
-- Injects a `guidelines` section via `before_agent_start` (`systemPromptOptions.sections.guidelines`) and toggles the built-in `docs` section by overwriting `sections.docs` with a short placeholder when disabled.
-- Config: `~/.pi/agent/prompt-calibration.json`, trusted `<cwd>/.pi/prompt-calibration.json`, env `PI_PROMPT_CALIBRATION_DOCS` / `PI_PROMPT_CALIBRATION_GUIDELINES_FILE`, CLI `--pi-docs`, command `/pi-docs on|off`.
-- The extension is the source of truth for the guidelines; remove `~/.pi/agent/AGENTS.md` to avoid duplication.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `docs.ts`, `profiles.ts`). Sibling imports use explicit `.ts` extensions.
+- Model-specific calibration profiles (`guidelines` + optional `thinkingLevel`) live in `~/.pi/agent/calibration-profiles.json` (override with `profilesFile` / `PI_PROMPT_CALIBRATION_PROFILES_FILE`). No active profile = stock Pi (no guidelines section, no thinking-level change).
+- Session selections are session-only; per-model `default` persists. `/calibrate` handles list/use/next/prev/off/default/reload/schema; profiles auto-reload on file mtime/size change.
+- Thinking levels are applied via `pi.getThinkingLevel()` / `pi.setThinkingLevel()`; capture the pre-profile level as baseline and restore it on `/calibrate off` or when switching to a profile without a thinking level. `model_select` fires after Pi applies the new model's own thinking level, so treat that as the new baseline.
+- Injects `systemPromptOptions.sections.guidelines` only when the active profile has guidelines; toggles the built-in `docs` section by overwriting `sections.docs` with a short placeholder when disabled.
+- Config: `~/.pi/agent/prompt-calibration.json`, trusted `<cwd>/.pi/prompt-calibration.json`, env `PI_PROMPT_CALIBRATION_DOCS` / `PI_PROMPT_CALIBRATION_PROFILES_FILE`, CLI `--pi-docs`, command `/pi-docs on|off`.
+- Profiles are the source of truth for guidelines; remove `~/.pi/agent/AGENTS.md` to avoid duplication.
 
 ### awareness
 - Module layout: `src/index.ts` (wiring only), `src/lib/format.ts` (pure formatting). Sibling imports use explicit `.ts` extensions.
@@ -56,7 +59,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), prompt-calibration (config, docs toggle, guidelines), and awareness (status line, line-numbered reads).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 
