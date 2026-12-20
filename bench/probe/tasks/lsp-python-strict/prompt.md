@@ -1,0 +1,1 @@
+Read `README.md` and implement `src/pipeline.py` under strict typing (`pyrightconfig.json`). Do not modify `src/types.py` or `test/`. Both `basedpyright` (0 errors) and `python3 -m unittest` must pass.

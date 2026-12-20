@@ -1,0 +1,1 @@
+Read `README.md` and refactor `src/` to match the new models and specification under strict typing (`pyrightconfig.json`). Do not modify `test/`. Both `basedpyright` (0 errors) and `python3 -m unittest` must pass.

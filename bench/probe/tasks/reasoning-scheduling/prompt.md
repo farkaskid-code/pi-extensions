@@ -1,0 +1,1 @@
+Five meetings (A, B, C, D, E) must be scheduled on Monday through Friday, one per day. Constraints: A is before C; B is immediately after D; E is on Wednesday; C is not on Friday. Write the schedule to `answer.txt` in the format `Mon:X,Tue:Y,Wed:Z,Thu:W,Fri:V`.

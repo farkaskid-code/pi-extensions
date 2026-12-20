@@ -1,0 +1,1 @@
+What is the probability that at least two people in a group of 30 share a birthday? Assume 365 equally likely birthdays and independence. Round to 4 decimal places and write the number to `answer.txt`.

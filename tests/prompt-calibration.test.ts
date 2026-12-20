@@ -13,6 +13,9 @@ import {
 } from "../extensions/prompt-calibration/src/lib/docs.ts";
 import {
   DEFAULT_GUIDELINES,
+  cycleVariant,
+  isVariantName,
+  listVariantNames,
   normalizeGuidelines,
   resolveGuidelines,
 } from "../extensions/prompt-calibration/src/lib/guidelines.ts";
@@ -20,11 +23,29 @@ import {
 describe("prompt-calibration config", () => {
   it("normalizes valid patches and ignores invalid fields", () => {
     expect(
-      normalizeConfigPatch({ piDocs: true, guidelines: "  hi  ", guidelinesFile: " g.md " }),
-    ).toEqual({ piDocs: true, guidelines: "hi", guidelinesFile: "g.md" });
-    expect(normalizeConfigPatch({ piDocs: "yes", guidelines: "  ", guidelinesFile: 42 })).toEqual(
-      {},
-    );
+      normalizeConfigPatch({
+        piDocs: true,
+        guidelines: "  hi  ",
+        guidelinesFile: " g.md ",
+        guidelinesDir: " ~/.pi/agent/guidelines ",
+        activeGuidelines: " combined ",
+      }),
+    ).toEqual({
+      piDocs: true,
+      guidelines: "hi",
+      guidelinesFile: "g.md",
+      guidelinesDir: "~/.pi/agent/guidelines",
+      activeGuidelines: "combined",
+    });
+    expect(
+      normalizeConfigPatch({
+        piDocs: "yes",
+        guidelines: "  ",
+        guidelinesFile: 42,
+        guidelinesDir: "  ",
+        activeGuidelines: 7,
+      }),
+    ).toEqual({});
     expect(normalizeConfigPatch(null)).toEqual({});
     expect(normalizeConfigPatch([])).toEqual({});
   });
@@ -36,6 +57,12 @@ describe("prompt-calibration config", () => {
     expect(envConfigPatch({ PI_PROMPT_CALIBRATION_GUIDELINES_FILE: " /tmp/g.md " })).toEqual({
       guidelinesFile: "/tmp/g.md",
     });
+    expect(
+      envConfigPatch({
+        PI_PROMPT_CALIBRATION_GUIDELINES_DIR: " /tmp/guidelines ",
+        PI_PROMPT_CALIBRATION_ACTIVE_GUIDELINES: " combined ",
+      }),
+    ).toEqual({ guidelinesDir: "/tmp/guidelines", activeGuidelines: "combined" });
   });
 
   it("merges patches in precedence order and clears the other guidelines source", () => {
@@ -90,7 +117,28 @@ describe("prompt-calibration guidelines", () => {
     expect(normalizeGuidelines("   ")).toBeUndefined();
     expect(normalizeGuidelines(42)).toBeUndefined();
     expect(resolveGuidelines({ inline: " inline ", fileContent: "file" })).toBe("inline");
-    expect(resolveGuidelines({ fileContent: " file " })).toBe("file");
+    expect(resolveGuidelines({ fileContent: " file ", variantContent: "variant" })).toBe("file");
+    expect(resolveGuidelines({ variantContent: " variant " })).toBe("variant");
     expect(resolveGuidelines({})).toBe(DEFAULT_GUIDELINES);
+  });
+
+  it("validates and lists variant names", () => {
+    expect(isVariantName("minimal")).toBe(true);
+    expect(isVariantName("minimal-v3")).toBe(true);
+    expect(isVariantName("../evil")).toBe(false);
+    expect(isVariantName("a/b")).toBe(false);
+    expect(isVariantName("..")).toBe(false);
+    expect(listVariantNames(["b.md", "a.md", "notes.txt", "../x.md"])).toEqual(["a", "b"]);
+  });
+
+  it("cycles variants with wrap-around", () => {
+    const names = ["combined", "minimal", "minimal-v3"];
+    expect(cycleVariant(names, "minimal", "next")).toBe("minimal-v3");
+    expect(cycleVariant(names, "minimal-v3", "next")).toBe("combined");
+    expect(cycleVariant(names, "minimal", "prev")).toBe("combined");
+    expect(cycleVariant(names, "combined", "prev")).toBe("minimal-v3");
+    expect(cycleVariant(names, undefined, "next")).toBe("combined");
+    expect(cycleVariant(names, undefined, "prev")).toBe("minimal-v3");
+    expect(cycleVariant([], "minimal", "next")).toBeUndefined();
   });
 });

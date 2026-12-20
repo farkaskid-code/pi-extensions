@@ -1,0 +1,8 @@
+[
+  { "level": 1, "type": "coding", "task": "nav-definition-reexport" },
+  { "level": 2, "type": "coding", "task": "nav-def-chain" },
+  { "level": 2, "type": "coding", "task": "nav-py-refs" },
+  { "level": 3, "type": "coding", "task": "nav-refs-noisy" },
+  { "level": 3, "type": "coding", "task": "nav-refs-refactor" },
+  { "level": 3, "type": "coding", "task": "nav-hover-outline" }
+]

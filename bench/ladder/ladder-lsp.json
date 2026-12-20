@@ -1,0 +1,7 @@
+[
+  { "level": 1, "type": "coding", "task": "type-error-ts" },
+  { "level": 2, "type": "coding", "task": "ceiling-ts-types" },
+  { "level": 3, "type": "coding", "task": "lsp-ts-refactor" },
+  { "level": 2, "type": "coding", "task": "lsp-python-strict" },
+  { "level": 3, "type": "coding", "task": "lsp-python-refactor" }
+]

@@ -15,6 +15,8 @@ export const DEFAULT_DIAGNOSTICS_WAIT_MS = 3000;
 export const DEFAULT_QUIET_MS = 200;
 export const REQUEST_TIMEOUT_MS = 15000;
 export const BLOCKING_BUDGET_MS = 400;
+/** Inline wait budget for diagnostics once the server is already initialized. */
+export const INLINE_DIAG_BUDGET_MS = 1500;
 export const RETRY_BASE_MS = 1000;
 export const RETRY_MAX_MS = 60000;
 export const SHUTDOWN_GRACE_MS = 2000;

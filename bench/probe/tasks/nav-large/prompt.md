@@ -1,0 +1,1 @@
+Find the function `computeInvoiceTotal` in this repository. Determine what it returns when called with `{ items: [{ price: 10, qty: 2 }], taxRate: 0.1 }`. Write the result to `answer.txt` in the current directory in the format `<relative-path>:<return-value>` (for example `src/foo.js:42`).

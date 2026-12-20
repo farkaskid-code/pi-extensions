@@ -1,0 +1,1 @@
+Find the minimum total cost of assigning each of the 12 workers to a distinct task, given the cost matrix in `data/costs.json` (rows = workers, columns = tasks). Write the minimum total cost to `answer.txt`.

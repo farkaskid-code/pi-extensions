@@ -1,0 +1,1 @@
+The function `median` in `src/median.js` is supposed to match the spec in `README.md`, but it has a bug. Find an input array of numbers for which `median(input)` returns a value that violates the spec. Write the input as a JSON array to `answer.txt` (e.g., `[1, 2, 3]`).

@@ -1,0 +1,11 @@
+[
+  { "level": 0, "type": "coding", "task": "bugfix-test" },
+  { "level": 1, "type": "reasoning", "task": "reasoning-bat-ball" },
+  { "level": 2, "type": "coding", "task": "hard-debug-chain" },
+  { "level": 3, "type": "coding", "task": "vh-expr-eval" },
+  { "level": 3, "type": "reasoning", "task": "reasoning-houses4" },
+  { "level": 4, "type": "coding", "task": "hard-spec-csv" },
+  { "level": 4, "type": "reasoning", "task": "reasoning-root-cause-hard" },
+  { "level": 5, "type": "coding", "task": "ceiling-json-parser" },
+  { "level": 5, "type": "reasoning", "task": "reasoning-ceiling" }
+]

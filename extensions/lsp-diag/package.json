@@ -1,6 +1,6 @@
 {
   "name": "pi-lsp-diag",
-  "version": "0.2.1",
+  "version": "0.2.3",
   "private": true,
   "description": "Runs language servers over stdio after write/edit tool calls and appends diagnostics to the tool result, plus a toggleable semantic navigation tool (symbol outline, definition, references, hover) sharing the same server pool.",
   "keywords": ["pi-package"],

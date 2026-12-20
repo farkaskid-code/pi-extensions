@@ -199,6 +199,72 @@ describe("resolveSymbolPosition", () => {
 		expect(res.ok).toBe(true);
 		if (res.ok) expect(res.matchedLine).toBe(2);
 	});
+
+	it("resolves qualified Class.member to the member declaration inside the container", () => {
+		const text = [
+			"export class HtmlRenderer {", // 1
+			"  render(input: string): string {", // 2
+			"    return `<p>${input}</p>`;", // 3
+			"  }", // 4
+			"}", // 5
+		].join("\n");
+		const res = resolveSymbolPosition(text, "HtmlRenderer.render");
+		expect(res).toEqual({ ok: true, position: { line: 1, character: 2 }, matchedLine: 2 });
+		// Also works when caller passes the class's line as a hint.
+		const hinted = resolveSymbolPosition(text, "HtmlRenderer.render", 1);
+		expect(hinted).toEqual({ ok: true, position: { line: 1, character: 2 }, matchedLine: 2 });
+	});
+
+	it("disambiguates Class.member across multiple classes in the same file", () => {
+		const text = [
+			"class HtmlRenderer {", // 1
+			"  render(x: string) { return x; }", // 2
+			"}", // 3
+			"class JsonRenderer {", // 4
+			"  render(x: string) { return x; }", // 5
+			"}", // 6
+		].join("\n");
+		expect(resolveSymbolPosition(text, "HtmlRenderer.render")).toEqual({
+			ok: true,
+			position: { line: 1, character: 2 },
+			matchedLine: 2,
+		});
+		expect(resolveSymbolPosition(text, "JsonRenderer.render")).toEqual({
+			ok: true,
+			position: { line: 4, character: 2 },
+			matchedLine: 5,
+		});
+	});
+
+	it("resolves Python Class.method declarations", () => {
+		const text = [
+			"class Parser:", // 1
+			"    def parse(self, s: str) -> int:", // 2
+			"        return int(s)", // 3
+			"", // 4
+			"class Formatter:", // 5
+			"    def parse(self, s: str) -> str:", // 6
+			"        return s", // 7
+		].join("\n");
+		expect(resolveSymbolPosition(text, "Parser.parse")).toEqual({
+			ok: true,
+			position: { line: 1, character: 8 },
+			matchedLine: 2,
+		});
+		expect(resolveSymbolPosition(text, "Formatter.parse")).toEqual({
+			ok: true,
+			position: { line: 5, character: 8 },
+			matchedLine: 6,
+		});
+	});
+
+	it("points at the member identifier when a dotted expression matches verbatim", () => {
+		const text = "  return html.render(title) + json.render(title);";
+		const res = resolveSymbolPosition(text, "html.render", 1);
+		expect(res).toEqual({ ok: true, position: { line: 0, character: 14 }, matchedLine: 1 });
+		const res2 = resolveSymbolPosition(text, "json.render");
+		expect(res2).toEqual({ ok: true, position: { line: 0, character: 35 }, matchedLine: 1 });
+	});
 });
 
 describe("symbolKindLabel", () => {

@@ -42,7 +42,7 @@ function isDeclarationLine(line: string, symbol: string): boolean {
   // Keyword-based declaration: export/abstract/async/static + keyword + symbol
   const keywordPattern = new RegExp(
     `(?:export\\s+)?(?:default\\s+)?(?:abstract\\s+)?(?:async\\s+)?(?:static\\s+)?` +
-      `\\b(?:class|interface|type|enum|function|def|fn|struct|trait|impl|const|let|var)\\s+${esc}\\b`,
+      `\\b(?:class|interface|type|enum|namespace|module|function|def|fn|struct|trait|impl|const|let|var)\\s+${esc}\\b`,
   );
   if (keywordPattern.test(line)) return true;
   // Method/property style: optional modifiers, symbol at start of line,
@@ -53,6 +53,119 @@ function isDeclarationLine(line: string, symbol: string): boolean {
   );
   if (methodPattern.test(line)) return true;
   return false;
+}
+
+/** True when `line` declares a class/interface/object member property or field. */
+function isMemberDeclarationLine(line: string, member: string): boolean {
+  if (isDeclarationLine(line, member)) return true;
+  const esc = escapeRegExp(member);
+  const propPattern = new RegExp(
+    `^\\s*(?:static\\s+|public\\s+|private\\s+|protected\\s+|readonly\\s+|abstract\\s+|override\\s+)*` +
+      `${esc}\\s*[?!]?\\s*(?::|=|\\()`,
+  );
+  return propPattern.test(line);
+}
+
+/**
+ * When `symbol` is a dotted identifier chain (`a.b` or `a.b.c`), LSP should
+ * point at the final member segment (`b` / `c`) rather than the receiver (`a`).
+ */
+const DOTTED_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/;
+
+function memberOffset(symbol: string): number {
+  if (!DOTTED_IDENT.test(symbol)) return 0;
+  return symbol.lastIndexOf(".") + 1;
+}
+
+function hasBoundaryMatch(line: string, symbol: string): boolean {
+  let idx = line.indexOf(symbol);
+  while (idx >= 0) {
+    const before = idx > 0 ? line[idx - 1] : "";
+    const after = idx + symbol.length < line.length ? line[idx + symbol.length] : "";
+    if ((!before || !IDENT_CHAR.test(before)) && (!after || !IDENT_CHAR.test(after))) {
+      return true;
+    }
+    idx = line.indexOf(symbol, idx + 1);
+  }
+  return false;
+}
+
+/**
+ * Resolve `Container.member` (e.g. `HtmlRenderer.render`) to the member's
+ * declaration inside `Container` when the dotted string does not appear
+ * verbatim in the file.
+ */
+function resolveQualifiedMember(
+  lines: string[],
+  symbol: string,
+  line?: number,
+): SymbolResolution | undefined {
+  if (!DOTTED_IDENT.test(symbol)) return undefined;
+  const dot = symbol.lastIndexOf(".");
+  const container = symbol.slice(0, dot);
+  const member = symbol.slice(dot + 1);
+  // Only handle single-level `Container.member` declarations here.
+  if (container.includes(".")) return undefined;
+
+  const containerLines: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (isDeclarationLine(lines[i], container)) containerLines.push(i);
+  }
+  if (containerLines.length === 0) return undefined;
+
+  let containerIdx: number;
+  if (containerLines.length === 1) {
+    containerIdx = containerLines[0];
+  } else if (line !== undefined) {
+    // Pick the container declaration closest to the line hint.
+    containerIdx = containerLines.reduce((best, cur) =>
+      Math.abs(cur + 1 - line) < Math.abs(best + 1 - line) ? cur : best,
+    );
+  } else {
+    return undefined;
+  }
+
+  const containerIndent = (lines[containerIdx].match(/^\s*/) ?? [""])[0].length;
+  const memberDeclLines: number[] = [];
+  const memberAnyLines: number[] = [];
+
+  for (let i = containerIdx + 1; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (trimmed !== "") {
+      const indent = (raw.match(/^\s*/) ?? [""])[0].length;
+      if (indent <= containerIndent) {
+        // Closing brace of a block container, or start of a sibling top-level item.
+        if (trimmed.startsWith("}") || /^(?:export\s+|default\s+|abstract\s+|async\s+)?(?:class|interface|type|enum|namespace|module|function|def|fn|struct|trait|impl)\b/.test(trimmed)) {
+          break;
+        }
+      }
+      if (hasBoundaryMatch(raw, member)) {
+        memberAnyLines.push(i + 1);
+        if (isMemberDeclarationLine(raw, member)) memberDeclLines.push(i + 1);
+      }
+    }
+  }
+
+  const picked = memberDeclLines.length > 0 ? memberDeclLines : memberAnyLines;
+  if (picked.length === 1) {
+    const line1 = picked[0];
+    return {
+      ok: true,
+      position: { line: line1 - 1, character: columnOf(lines[line1 - 1], member) ?? 0 },
+      matchedLine: line1,
+    };
+  }
+  if (picked.length > 1) {
+    const shown = picked.slice(0, 5).join(", ");
+    const extra = picked.length - 5;
+    const more = extra > 0 ? `, and ${extra} more` : "";
+    return {
+      ok: false,
+      error: `Symbol "${symbol}" appears on multiple lines (${shown}${more}); pass \`line\` to disambiguate.`,
+    };
+  }
+  return undefined;
 }
 
 export type SymbolResolution =
@@ -106,6 +219,8 @@ export function resolveSymbolPosition(
   }
   const lines = text.split(/\r?\n/);
 
+  const dotShift = memberOffset(symbol);
+
   if (line !== undefined) {
     if (!Number.isInteger(line) || line < 1 || line > lines.length) {
       return {
@@ -121,11 +236,13 @@ export function resolveSymbolPosition(
       if (column !== undefined) {
         return {
           ok: true,
-          position: { line: candidate - 1, character: column },
+          position: { line: candidate - 1, character: column + dotShift },
           matchedLine: candidate,
         };
       }
     }
+    const qualified = resolveQualifiedMember(lines, symbol, line);
+    if (qualified) return qualified;
     return { ok: false, error: `Symbol "${symbol}" not found near line ${line}` };
   }
 
@@ -140,30 +257,24 @@ export function resolveSymbolPosition(
       plainLines.push(index + 1);
       return;
     }
-    // A boundary match exists on this line iff `columnOf` finds one that is
-    // not merely the fallback substring hit.
-    let idx = text2.indexOf(symbol);
-    while (idx >= 0) {
-      const before = idx > 0 ? text2[idx - 1] : "";
-      const after = idx + symbol.length < text2.length ? text2[idx + symbol.length] : "";
-      if ((!before || !IDENT_CHAR.test(before)) && (!after || !IDENT_CHAR.test(after))) {
-        boundaryLines.push(index + 1);
-        return;
-      }
-      idx = text2.indexOf(symbol, idx + 1);
+    if (hasBoundaryMatch(text2, symbol)) {
+      boundaryLines.push(index + 1);
+      return;
     }
     plainLines.push(index + 1);
   });
 
   const candidates = boundaryLines.length > 0 ? boundaryLines : plainLines;
   if (candidates.length === 0) {
+    const qualified = resolveQualifiedMember(lines, symbol);
+    if (qualified) return qualified;
     return { ok: false, error: `Symbol "${symbol}" not found in file` };
   }
   if (candidates.length === 1) {
     const line1 = candidates[0];
     return {
       ok: true,
-      position: { line: line1 - 1, character: columnOf(lines[line1 - 1], symbol) ?? 0 },
+      position: { line: line1 - 1, character: (columnOf(lines[line1 - 1], symbol) ?? 0) + dotShift },
       matchedLine: line1,
     };
   }
@@ -173,7 +284,7 @@ export function resolveSymbolPosition(
     const line1 = declarations[0];
     return {
       ok: true,
-      position: { line: line1 - 1, character: columnOf(lines[line1 - 1], symbol) ?? 0 },
+      position: { line: line1 - 1, character: (columnOf(lines[line1 - 1], symbol) ?? 0) + dotShift },
       matchedLine: line1,
     };
   }
