@@ -4,9 +4,9 @@ Guidance for coding agents working in this repo.
 
 ## What this is
 
-Five Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
+Six Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
 
-The root `package.json` also carries a `pi.extensions` manifest pointing at six one-line re-export shims directly under `extensions/` (`delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `prompt-calibration.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
+The root `package.json` also carries a `pi.extensions` manifest pointing at seven one-line re-export shims directly under `extensions/` (`awareness.ts`, `delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `prompt-calibration.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
 
 ## Rules
 
@@ -49,9 +49,14 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at six 
 - Config: `~/.pi/agent/prompt-calibration.json`, trusted `<cwd>/.pi/prompt-calibration.json`, env `PI_PROMPT_CALIBRATION_DOCS` / `PI_PROMPT_CALIBRATION_GUIDELINES_FILE`, CLI `--pi-docs`, command `/pi-docs on|off`.
 - The extension is the source of truth for the guidelines; remove `~/.pi/agent/AGENTS.md` to avoid duplication.
 
+### awareness
+- Module layout: `src/index.ts` (wiring only), `src/lib/format.ts` (pure formatting). Sibling imports use explicit `.ts` extensions.
+- Zero LLM tools, zero prompt tokens. `tool_result` only: prefixes `read` output with absolute line numbers (`12│ ...`) and appends a one-line `[status]` footer once per turn (turn, context usage, cumulative tokens/cost, elapsed).
+- Skips image reads and continuation notices; updates `structuredContent` when replacing `read` text.
+
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all five extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, output compaction, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), and prompt-calibration (config, docs toggle, guidelines).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, output compaction, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), prompt-calibration (config, docs toggle, guidelines), and awareness (status line, line-numbered reads).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 
