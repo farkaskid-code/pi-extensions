@@ -162,6 +162,7 @@ export function tokenize(s: string): string[] {
 
 function findHeredocDelimiter(line: string): { stripTabs: boolean; delim: string } | null {
 	let quote: string | null = null;
+	let arithDepth = 0;
 	for (let i = 0; i < line.length; i++) {
 		const c = line[i];
 		if (quote) {
@@ -177,6 +178,19 @@ function findHeredocDelimiter(line: string): { stripTabs: boolean; delim: string
 			i++;
 			continue;
 		}
+		if (c === "#" && (i === 0 || /[\s;&|()<>]/.test(line[i - 1]))) break;
+		if (c === "(" && line[i + 1] === "(") {
+			arithDepth++;
+			i++;
+			continue;
+		}
+		if (arithDepth > 0) {
+			if (c === ")" && line[i + 1] === ")") {
+				arithDepth--;
+				i++;
+			}
+			continue;
+		}
 		if (c === "<" && line[i + 1] === "<" && line[i + 2] !== "<") {
 			let j = i + 2;
 			const stripTabs = line[j] === "-";
@@ -189,17 +203,90 @@ function findHeredocDelimiter(line: string): { stripTabs: boolean; delim: string
 				return end === -1 ? null : { stripTabs, delim: line.slice(j + 1, end) };
 			}
 			if (q === "\\") j++;
+			let delim = "";
 			let k = j;
-			while (k < line.length && /[A-Za-z0-9_]/.test(line[k])) k++;
-			return k === j ? null : { stripTabs, delim: line.slice(j, k) };
+			while (k < line.length) {
+				const ch = line[k];
+				if (/\s/.test(ch) || /[;&|<>()]/.test(ch)) break;
+				if (ch === "\\" && k + 1 < line.length) {
+					delim += line[k + 1];
+					k += 2;
+					continue;
+				}
+				delim += ch;
+				k++;
+			}
+			return delim ? { stripTabs, delim } : null;
 		}
 	}
 	return null;
 }
 
+/** Split a single line into command segments for shell-head detection. */
+function lineSegments(line: string): string[] {
+	const out: string[] = [];
+	let cur = "";
+	let quote: string | null = null;
+	const push = () => {
+		if (cur.trim()) out.push(cur);
+		cur = "";
+	};
+	for (let i = 0; i < line.length; i++) {
+		const c = line[i];
+		if (quote) {
+			cur += c;
+			if (quote === '"' && c === "\\" && i + 1 < line.length) cur += line[++i];
+			else if (c === quote) quote = null;
+			continue;
+		}
+		if (c === "\\" && i + 1 < line.length) {
+			cur += c + line[++i];
+			continue;
+		}
+		if (c === '"' || c === "'") {
+			quote = c;
+			cur += c;
+			continue;
+		}
+		if (c === "&") {
+			if (line[i - 1] === ">" || line[i - 1] === "<" || line[i + 1] === ">") {
+				cur += "&";
+				continue;
+			}
+			push();
+			continue;
+		}
+		if (c === "|") {
+			if (line[i - 1] === ">") {
+				cur += "|";
+				continue;
+			}
+			push();
+			continue;
+		}
+		if (c === ";") {
+			push();
+			continue;
+		}
+		cur += c;
+	}
+	push();
+	return out;
+}
+
+/** True when any command on this line is a shell (so its heredoc body may execute). */
+function lineFeedsShell(line: string): boolean {
+	for (const seg of lineSegments(line)) {
+		const words = unwrapHead(tokenize(seg));
+		if (words.length && SHELLS.has(base(words[0]))) return true;
+	}
+	return false;
+}
+
 /**
  * Drop heredoc bodies so their contents are not screened as commands.
- * Handles the common `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` forms.
+ * Handles the common `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` forms. Bodies
+ * fed to a shell (directly or through a pipe) are kept so they get screened.
  */
 export function stripHeredocBodies(s: string): string {
 	if (!s.includes("<<")) return s;
@@ -209,7 +296,7 @@ export function stripHeredocBodies(s: string): string {
 		const line = lines[i];
 		out.push(line);
 		const heredoc = findHeredocDelimiter(line);
-		if (!heredoc) continue;
+		if (!heredoc || lineFeedsShell(line)) continue;
 		for (i++; i < lines.length; i++) {
 			const candidate = heredoc.stripTabs ? lines[i].replace(/^\t+/, "") : lines[i];
 			if (candidate.trimEnd() === heredoc.delim) break;

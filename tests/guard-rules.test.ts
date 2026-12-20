@@ -60,6 +60,23 @@ describe("shell lexing and unwrapping", () => {
 			"rm -rf /",
 		]);
 	});
+
+	it("screens heredoc bodies fed to a shell", () => {
+		expect(screenCommand("bash <<EOF\nrm -rf /\nEOF").action).toBe("block");
+		expect(screenCommand("sh <<EOF\nsudo reboot\nEOF").action).toBe("block");
+		expect(screenCommand("sudo bash <<EOF\nrm -rf /\nEOF").action).toBe("block");
+		expect(screenCommand("cat <<EOF | bash\nrm -rf /\nEOF").action).toBe("block");
+	});
+
+	it("does not mistake arithmetic, comments, or hyphenated delimiters for heredocs", () => {
+		expect(screenCommand("echo $((1 << 2))\nrm -rf /").action).toBe("block");
+		expect(screenCommand("# cat <<EOF\nrm -rf /").action).toBe("block");
+		expect(screenCommand("cat <<END-OF-FILE\nbody\nEND-OF-FILE\nrm -rf /").action).toBe(
+			"block",
+		);
+		// `echo bash` is not a shell command; its heredoc body is data.
+		expect(screenCommand("echo bash <<EOF\nrm -rf /\nEOF").action).toBe("allow");
+	});
 });
 
 describe("screenCommand — Tier 1 hard blocks", () => {

@@ -8,6 +8,7 @@ Removed bash output compaction. Pi already bounds bash output (last 2000 lines /
 - `tool_result` now only appends stuck-loop nudges (still preserving `structuredContent`).
 - Removed output-compaction limits from `limits.ts`.
 - Loop detection improvements: removed the stale `errorStreak` map (`same_error_repeat` now uses the current window count), `read_repeat` only counts consecutive reads (reset by any non-read tool result), fingerprints normalize line/column locations, hex addresses, PIDs, and ports, nudges include the concrete error/path, and tracker maps are capped at 200 keys.
+- Heredoc handling: bodies fed to a shell (directly or through a pipe) are still screened; delimiter detection ignores arithmetic shifts and comments, and supports hyphenated delimiters.
 
 ## 0.3.0 - 2026-12-20
 
