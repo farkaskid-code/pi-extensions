@@ -25,9 +25,9 @@ test("workflow transitions enforce allowed state graph", () => {
   assert.equal(issues.getIssue("i1").status, "blocked");
   issues.transition("i1", "closed", { actor: "alice" });
   assert.equal(issues.getIssue("i1").status, "closed");
+  assert.throws(() => issues.transition("i1", "in_progress"), /transition/i);
   issues.transition("i1", "open", { actor: "alice" });
   assert.equal(issues.getIssue("i1").status, "open");
-  assert.throws(() => issues.transition("i1", "blocked"), /transition/i);
   assert.throws(() => issues.transition("i1", "bogus"), /status|state/i);
 });
 

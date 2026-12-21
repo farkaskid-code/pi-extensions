@@ -55,6 +55,7 @@ Requirements:
    - Add service methods addLabel(id, label, { actor }) and removeLabel(id, label, { actor }).
 4. Audit history:
    - Every create, update, transition, assign/unassign, and label add/remove appends an audit entry { id, issueId, action, actor, at, details }.
+   - Use these exact action names: created, updated, transitioned, assigned, unassigned, label_added, label_removed.
    - Actor defaults to "system" when not provided.
    - Add service method getHistory(issueId) returning entries in chronological order.
 5. Persistence:

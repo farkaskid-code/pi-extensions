@@ -257,7 +257,6 @@ export class ChildAgent {
       if (this.options.projectTrusted) args.push("--approve");
       if (this.options.model) args.push("--model", this.options.model);
       if (this.options.thinking) args.push("--thinking", this.options.thinking);
-      args.push("--print", "--", prompt);
 
       const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
@@ -291,6 +290,8 @@ export class ChildAgent {
           childEnv.PI_CODING_AGENT_DIR = prepared.dir;
         }
       }
+
+      args.push("--print", "--", prompt);
 
       const bin = process.env[ENV_BIN]?.trim() || "pi";
       this.detached = process.platform !== "win32";
