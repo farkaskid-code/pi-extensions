@@ -1,0 +1,415 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from "node:child_process";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, "../..");
+const RESULTS_DIR = path.join(HERE, "results");
+const ORCHESTRATOR_EXT = path.join(REPO, "extensions/orchestrator/src/index.ts");
+const DEFAULT_MODEL = "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs";
+
+const NOTES_PROMPT = `Implement tag support and tag-aware search across the notes app.
+
+Requirements:
+1. Notes may have a \`tags\` array of strings.
+   - Normalize tags by trimming, lowercasing, dropping empty strings, and deduplicating while preserving first-seen order.
+   - Reject non-string tags with TypeError.
+   - \`validateNoteInput\` should accept optional \`tags\` and return normalized tags (default []).
+   - \`createNote\` should include tags; \`updateNote\` should update tags when provided and preserve existing tags when omitted.
+2. Persistence:
+   - Existing version-1 data files contain notes without tags. Loading them must treat missing tags as [].
+   - Saving should write version 2 with tags.
+   - Existing data files must remain readable; no data loss.
+3. Service:
+   - \`addNote\`/\`updateNote\` pass tags through.
+   - \`listNotes({ tag, query })\` filters by tag (case-insensitive) and query (case-insensitive substring in title, body, or tags); both filters combine with AND.
+   - \`searchNotes(query)\` searches title, body, and tags.
+4. CLI:
+   - \`add\` and \`update\` accept \`--tags "a,b"\` (comma-separated).
+   - \`list\` accepts \`--tag <tag>\` and \`--query <text>\`.
+   - \`search <query>\` searches title, body, and tags.
+   - \`get\` output must include a line \`tags: <comma-separated tags or ->\`.
+   - \`list\` output should include tags where relevant (e.g. \`- <id> | <title> | tags: <tags or ->\`).
+5. Keep existing behavior and tests working. Add tests for the new behavior.`;
+
+const BEEFY_PROMPT = `Implement workflow states, assignments, labels, audit history, and v1→v2 persistence migration across the issue tracker.
+
+Requirements:
+1. Workflow states:
+   - Extend issue statuses to: open, in_progress, blocked, closed.
+   - Allowed transitions: open -> in_progress|blocked|closed; in_progress -> blocked|closed; blocked -> in_progress|closed; closed -> open.
+   - Add service method transition(id, toStatus, { actor }) that validates the transition and throws on invalid transitions or unknown states.
+   - Existing close/reopen behavior must keep working.
+2. Assignments:
+   - Issues have an assignee field (string or null, default null).
+   - Add service methods assign(id, assignee, { actor }) and unassign(id, { actor }).
+   - Trim assignee; empty/null unassigns; non-string assignee throws TypeError.
+3. Labels:
+   - Issues have a labels array of strings (default []).
+   - Normalize labels by trimming, lowercasing, dropping empty strings, and deduplicating while preserving first-seen order.
+   - Reject non-string labels with TypeError.
+   - Add service methods addLabel(id, label, { actor }) and removeLabel(id, label, { actor }).
+4. Audit history:
+   - Every create, update, transition, assign/unassign, and label add/remove appends an audit entry { id, issueId, action, actor, at, details }.
+   - Actor defaults to "system" when not provided.
+   - Add service method getHistory(issueId) returning entries in chronological order.
+5. Persistence:
+   - Existing version-1 data files contain issues without assignee/labels/audit. Loading them must default assignee to null, labels to [], and audit to [].
+   - Saving must write version 2 with issues (including assignee/labels), comments, and audit.
+   - Existing data files must remain readable; no data loss.
+6. Query/service filters:
+   - list({ status, assignee, label, priority, query, sort }) filters by status, assignee, label, priority, and query with AND semantics.
+   - query matches title, description, labels, and assignee (case-insensitive).
+   - search(query) uses the same query matching.
+7. CLI:
+   - list accepts --status, --assignee, --label, --priority, --query, --sort.
+   - show output must include lines: assignee: <value or -> and labels: <comma-separated or ->.
+   - Add commands: transition <id> <status> [--actor], assign <id> <assignee> [--actor], unassign <id> [--actor], label add <id> <label> [--actor], label remove <id> <label> [--actor], history <id>.
+   - history output must include action and actor.
+   - Keep existing commands and behavior working.
+8. Keep existing behavior and tests working. Add tests for the new behavior.
+
+Constraints:
+- Follow the existing code style and module layout.
+- Do not break existing tests or public API contracts.
+- Run the project's test suite before finishing.`;
+
+const SUITES = {
+  notes: {
+    taskDir: path.join(HERE, "task"),
+    hiddenFile: path.join(HERE, "hidden/feature.test.js"),
+    prompt: NOTES_PROMPT,
+    orchestratorConfig: {
+      maxDepth: 2,
+      maxConcurrency: 1,
+      maxChildren: 4,
+      maxTotalAgents: 6,
+      timeoutMs: 1200000,
+    },
+  },
+  beefy: {
+    taskDir: path.join(HERE, "beefy/task"),
+    hiddenFile: path.join(HERE, "beefy/hidden/feature.test.js"),
+    prompt: BEEFY_PROMPT,
+    orchestratorConfig: {
+      maxDepth: 3,
+      maxConcurrency: 1,
+      maxChildren: 4,
+      maxTotalAgents: 8,
+      timeoutMs: 1200000,
+    },
+  },
+};
+
+function parseArgs(argv) {
+  const opts = {
+    suite: "notes",
+    arm: "single",
+    seed: 1,
+    model: DEFAULT_MODEL,
+    thinking: "high",
+    timeoutMs: 2700000,
+    out: RESULTS_DIR,
+    keep: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--suite") opts.suite = argv[++i];
+    else if (a === "--arm") opts.arm = argv[++i];
+    else if (a === "--seed") opts.seed = Number(argv[++i]);
+    else if (a === "--model") opts.model = argv[++i];
+    else if (a === "--thinking") opts.thinking = argv[++i];
+    else if (a === "--timeout") opts.timeoutMs = Number(argv[++i]);
+    else if (a === "--out") opts.out = argv[++i];
+    else if (a === "--keep") opts.keep = true;
+    else throw new Error(`unknown arg: ${a}`);
+  }
+  if (opts.arm !== "single" && opts.arm !== "orchestrator") {
+    throw new Error(`invalid arm: ${opts.arm}`);
+  }
+  if (!SUITES[opts.suite]) {
+    throw new Error(`invalid suite: ${opts.suite}`);
+  }
+  return opts;
+}
+
+async function ensureAgentDir(agentDir, model) {
+  await mkdir(agentDir, { recursive: true });
+  const srcModels = path.join(os.homedir(), ".pi/agent/models.json");
+  const dstModels = path.join(agentDir, "models.json");
+  if (!existsSync(dstModels) && existsSync(srcModels)) {
+    await cp(srcModels, dstModels);
+  }
+  const srcAuth = path.join(os.homedir(), ".pi/agent/auth.json");
+  const dstAuth = path.join(agentDir, "auth.json");
+  if (!existsSync(dstAuth) && existsSync(srcAuth)) {
+    await cp(srcAuth, dstAuth);
+  }
+  const settings = path.join(agentDir, "settings.json");
+  if (!existsSync(settings)) {
+    await writeFile(
+      settings,
+      JSON.stringify(
+        {
+          defaultProvider: "strata",
+          defaultModel: "qwen4-35b-a3b-gsq-rco-iq3_xxs",
+          skills: ["-~/.agents/skills/find-skills/SKILL.md"],
+        },
+        null,
+        2,
+      ),
+    );
+  }
+}
+
+function killTree(child, signal = "SIGTERM") {
+  if (!child.pid) return;
+  try {
+    if (process.platform !== "win32") process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // already gone
+    }
+  }
+}
+
+function runProcess({ command, args, cwd, env, timeoutMs }) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: process.platform !== "win32",
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child, "SIGTERM");
+      setTimeout(() => killTree(child, "SIGKILL"), 5000).unref();
+    }, timeoutMs);
+    child.stdout.on("data", (d) => {
+      stdout += d.toString("utf8");
+    });
+    child.stderr.on("data", (d) => {
+      stderr += d.toString("utf8");
+    });
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      resolve({
+        stdout,
+        stderr: `${stderr}\n${err.message}`,
+        code: -1,
+        signal: null,
+        timedOut,
+        wallMs: Date.now() - started,
+      });
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ stdout, stderr, code, signal, timedOut, wallMs: Date.now() - started });
+    });
+  });
+}
+
+function parseTap(text) {
+  const pass = Number(text.match(/^# pass (\d+)/m)?.[1] ?? 0);
+  const fail = Number(text.match(/^# fail (\d+)/m)?.[1] ?? 0);
+  const tests = Number(text.match(/^# tests (\d+)/m)?.[1] ?? 0);
+  return { tests, pass, fail };
+}
+
+function parseJsonlMetrics(text) {
+  const metrics = {
+    turns: 0,
+    toolCalls: 0,
+    spawnCalls: 0,
+    compactions: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    thinkingChars: 0,
+    textChars: 0,
+    errors: 0,
+  };
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let ev;
+    try {
+      ev = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (ev.type === "tool_execution_start") {
+      metrics.toolCalls++;
+      if (ev.toolName === "spawn_subagent") metrics.spawnCalls++;
+    } else if (ev.type === "compaction_end") {
+      metrics.compactions++;
+    } else if (ev.type === "error") {
+      metrics.errors++;
+    } else if (ev.type === "message_end" && ev.message?.role === "assistant") {
+      metrics.turns++;
+      const usage = ev.message.usage ?? {};
+      metrics.inputTokens +=
+        (Number(usage.input) || 0) +
+        (Number(usage.cacheRead) || 0) +
+        (Number(usage.cacheWrite) || 0);
+      metrics.outputTokens += Number(usage.output) || 0;
+      metrics.reasoningTokens += Number(usage.reasoning) || 0;
+      for (const block of ev.message.content ?? []) {
+        if (block?.type === "thinking") metrics.thinkingChars += String(block.thinking ?? "").length;
+        if (block?.type === "text") metrics.textChars += String(block.text ?? "").length;
+      }
+    }
+  }
+  return metrics;
+}
+
+function addMetrics(a, b) {
+  for (const key of Object.keys(a)) a[key] += b[key] ?? 0;
+  return a;
+}
+
+async function collectMetrics(runDir, arm) {
+  const topText = await readFile(path.join(runDir, "top.jsonl"), "utf8").catch(() => "");
+  const top = parseJsonlMetrics(topText);
+  const total = { ...top };
+  let childCount = 0;
+  let maxDepth = 0;
+  const debugDir = path.join(runDir, "debug");
+  if (arm === "orchestrator" && existsSync(debugDir)) {
+    const files = await readdir(debugDir);
+    for (const file of files) {
+      if (file.endsWith(".jsonl")) {
+        const text = await readFile(path.join(debugDir, file), "utf8").catch(() => "");
+        addMetrics(total, parseJsonlMetrics(text));
+      } else if (file.endsWith(".meta.json")) {
+        childCount++;
+        try {
+          const meta = JSON.parse(await readFile(path.join(debugDir, file), "utf8"));
+          if (typeof meta.depth === "number") maxDepth = Math.max(maxDepth, meta.depth);
+        } catch {
+          // ignore malformed meta
+        }
+      }
+    }
+  }
+  return { top, total, childCount, maxDepth };
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const suite = SUITES[opts.suite];
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const runDir = path.join(opts.out, `${opts.suite}-${opts.arm}-s${opts.seed}-${stamp}`);
+  const workDir = path.join(runDir, "work");
+  const debugDir = path.join(runDir, "debug");
+  const agentDir = path.join(runDir, "agent");
+  await mkdir(runDir, { recursive: true });
+  await cp(suite.taskDir, workDir, { recursive: true });
+  await ensureAgentDir(agentDir, opts.model);
+
+  if (opts.arm === "orchestrator") {
+    await mkdir(path.join(workDir, ".pi"), { recursive: true });
+    await writeFile(
+      path.join(workDir, ".pi/orchestrator.json"),
+      JSON.stringify(
+        {
+          model: "inherit",
+          thinking: opts.thinking,
+          ...suite.orchestratorConfig,
+          serial: true,
+          debugDir,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
+  const args = [
+    "--agent-dir",
+    agentDir,
+    "--no-extensions",
+    ...(opts.arm === "orchestrator"
+      ? ["-e", ORCHESTRATOR_EXT, "--orchestrator"]
+      : []),
+    "--no-session",
+    "--offline",
+    "--no-mcp",
+    "--approve",
+    "--mode",
+    "json",
+    "--model",
+    opts.model,
+    "--thinking",
+    opts.thinking,
+    "--print",
+    suite.prompt,
+  ];
+
+  console.log(`[run] suite=${opts.suite} arm=${opts.arm} seed=${opts.seed} dir=${runDir}`);
+  const run = await runProcess({
+    command: "pi",
+    args,
+    cwd: workDir,
+    env: {},
+    timeoutMs: opts.timeoutMs,
+  });
+  await writeFile(path.join(runDir, "top.jsonl"), run.stdout);
+  await writeFile(path.join(runDir, "top.stderr"), run.stderr);
+
+  const visible = spawnSync("npm", ["test"], { cwd: workDir, encoding: "utf8" });
+  await writeFile(path.join(runDir, "visible-test.log"), `${visible.stdout}\n${visible.stderr}`);
+  const visibleTap = parseTap(`${visible.stdout}\n${visible.stderr}`);
+
+  await cp(suite.hiddenFile, path.join(workDir, "test/zz-hidden.test.js"));
+  const hidden = spawnSync("node", ["--test", "test/zz-hidden.test.js"], {
+    cwd: workDir,
+    encoding: "utf8",
+  });
+  await writeFile(path.join(runDir, "hidden-test.log"), `${hidden.stdout}\n${hidden.stderr}`);
+  const hiddenTap = parseTap(`${hidden.stdout}\n${hidden.stderr}`);
+
+  const diff = spawnSync("diff", ["-ruN", suite.taskDir, workDir], { encoding: "utf8" });
+  await writeFile(path.join(runDir, "diff.patch"), diff.stdout ?? "");
+
+  const metrics = await collectMetrics(runDir, opts.arm);
+  const result = {
+    suite: opts.suite,
+    arm: opts.arm,
+    seed: opts.seed,
+    model: opts.model,
+    thinking: opts.thinking,
+    runDir,
+    wallMs: run.wallMs,
+    exitCode: run.code,
+    signal: run.signal,
+    timedOut: run.timedOut,
+    visible: { status: visible.status, ...visibleTap },
+    hidden: { status: hidden.status, ...hiddenTap },
+    metrics,
+  };
+  await writeFile(path.join(runDir, "result.json"), JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result, null, 2));
+
+  if (!opts.keep) {
+    // Keep logs/diff/results; remove the large working copy.
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

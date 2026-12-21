@@ -1,0 +1,7 @@
+{
+  "name": "issue-tracker",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "issues": "./bin/issues.js" },
+  "scripts": { "test": "node --test" }
+}
