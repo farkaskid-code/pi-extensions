@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { WorkerEventStream } from "../extensions/orchestrator/src/lib/events.ts";
+import { MAX_TOUCHED_FILES } from "../extensions/orchestrator/src/lib/limits.ts";
+
+describe("orchestrator WorkerEventStream", () => {
+  it("parses chunked JSONL events, tracks touched files, usage, and final text", () => {
+    const stream = new WorkerEventStream();
+    const lines = [
+      JSON.stringify({ type: "tool_execution_start", toolName: "read", args: { path: "src/a.ts" } }),
+      JSON.stringify({ type: "tool_execution_start", toolName: "edit", args: { path: "src/a.ts" } }),
+      JSON.stringify({ type: "tool_execution_start", toolName: "write", args: { path: "tests/a.test.ts" } }),
+      JSON.stringify({ type: "tool_execution_start", toolName: "edit", args: { path: "src/a.ts" } }),
+      JSON.stringify({
+        type: "tool_execution_start",
+        toolName: "bash",
+        args: { command: "npm run check && npm run test" },
+      }),
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 1000, cacheRead: 2000, output: 300, reasoning: 120 },
+          content: [{ type: "thinking", thinking: "..." }, { type: "text", text: "Step 1 done." }],
+        },
+      }),
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 500, cacheRead: 3100, output: 150, reasoning: 30 },
+          content: [{ type: "text", text: "All tests pass." }],
+        },
+      }),
+    ].join("\n");
+
+    stream.feed("not json\n");
+    stream.feed(lines.slice(0, 120));
+    stream.feed(lines.slice(120, 400));
+    stream.feed(lines.slice(400));
+    stream.flush();
+
+    const snap = stream.snapshot();
+    expect(snap.turns).toBe(2);
+    expect(snap.toolCalls).toBe(5);
+    expect(snap.lastTool).toBe("bash: npm run check && npm run test");
+    expect(snap.touchedFiles).toEqual(["src/a.ts", "tests/a.test.ts"]);
+    expect(snap.inputTokens).toBe(6600);
+    expect(snap.outputTokens).toBe(450);
+    expect(snap.reasoningTokens).toBe(150);
+    expect(snap.finalText).toBe("All tests pass.");
+    expect(snap.errorMessage).toBeUndefined();
+  });
+
+  it("captures assistant errorMessage and top-level error events", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      `${JSON.stringify({
+        type: "message_end",
+        message: { role: "assistant", errorMessage: "Connection refused", content: [] },
+      })}\n`,
+    );
+    expect(stream.snapshot().errorMessage).toBe("Connection refused");
+  });
+
+  it("flush parses a trailing JSONL line with no newline", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      `${JSON.stringify({
+        type: "message_end",
+        message: { role: "assistant", usage: { input: 100, output: 50 }, content: [{ type: "text", text: "Final." }] },
+      })}\n`,
+    );
+    stream.feed(JSON.stringify({ type: "error", message: "Worker crashed" }));
+    expect(stream.snapshot().errorMessage).toBeUndefined();
+    stream.flush();
+    const snap = stream.snapshot();
+    expect(snap.errorMessage).toBe("Worker crashed");
+    expect(snap.turns).toBe(1);
+  });
+
+  it("caps touchedFiles at MAX_TOUCHED_FILES", () => {
+    const stream = new WorkerEventStream();
+    for (let i = 0; i < MAX_TOUCHED_FILES + 5; i++) {
+      const toolName = i % 2 === 0 ? "edit" : "write";
+      stream.feed(
+        `${JSON.stringify({
+          type: "tool_execution_start",
+          toolName,
+          args: { path: `src/file-${String(i).padStart(3, "0")}.ts` },
+        })}\n`,
+      );
+    }
+    expect(stream.snapshot().touchedFiles).toHaveLength(MAX_TOUCHED_FILES);
+  });
+});

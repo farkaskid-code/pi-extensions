@@ -10,6 +10,7 @@ Personal [Pi](https://pi.dev) coding-agent extensions, developed here and instal
 | `extensions/guard` | Lightweight bash mistake guard (hard blocks / confirm) and stuck-loop detection |
 | `extensions/lsp-diag` | Runs language servers after write/edit tool calls; appends diagnostics to tool results. Second toggleable extension adds an `lsp` navigation tool (outline, definition, references, hover) sharing the same server pool |
 | `extensions/delegate` | Configurable `delegate` tool: spawns fresh headless Pi workers (`--mode json`) with bounded depth and concurrency |
+| `extensions/orchestrator` | Work orchestrator mode: user-facing orchestrator delegates to a dynamic tree of headless subagents with hierarchical question bubbling and optional serial mode |
 | `extensions/prompt-calibration` | Prompt calibration: model-specific guidelines + thinking-level profiles and a toggle for the built-in Pi docs section (off by default) |
 | `extensions/awareness` | Model awareness: per-turn status footer (turn, context, tokens, elapsed) and line-numbered `read` output |
 
@@ -44,7 +45,7 @@ pi -e ./extensions/ui-changes    # try one extension without installing
 
 ## Installation
 
-Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes six entrypoints (`delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `prompt-calibration.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
+Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes seven entrypoints (`awareness.ts`, `delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
 
 ```bash
 pi install /home/farkaskid/Documents/development/pi-extensions
@@ -57,6 +58,7 @@ pi install /home/farkaskid/Documents/development/pi-extensions/extensions/ui-cha
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/guard
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/lsp-diag
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/delegate
+pi install /home/farkaskid/Documents/development/pi-extensions/extensions/orchestrator
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/prompt-calibration
 ```
 

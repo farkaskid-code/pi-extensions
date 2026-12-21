@@ -4,9 +4,9 @@ Guidance for coding agents working in this repo.
 
 ## What this is
 
-Six Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
+Seven Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
 
-The root `package.json` also carries a `pi.extensions` manifest pointing at seven one-line re-export shims directly under `extensions/` (`awareness.ts`, `delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `prompt-calibration.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
+The root `package.json` also carries a `pi.extensions` manifest pointing at seven one-line re-export shims directly under `extensions/` (`awareness.ts`, `delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
 
 ## Rules
 
@@ -43,6 +43,14 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 - Configured via `~/.pi/agent/delegate.json`, trusted `<cwd>/.pi/delegate.json`, and `PI_DELEGATE_*` env overrides (`model` including `"inherit"`, `thinking`, `maxDepth`, `maxConcurrency`, `timeoutMs`, optional `healthUrl`).
 - Recursion is bounded by `PI_DELEGATE_DEPTH` / `PI_DELEGATE_MAX_DEPTH`: leaf workers skip registering the tool at load time (zero prompt tokens inside subagents). Concurrency is bounded by an abort-aware `Semaphore`.
 
+### orchestrator
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `child.ts`, `manager.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
+- Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it replaces active tools with orchestration tools and blocks direct work tools via `tool_call`.
+- Subagents are headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Child role/depth/IPC config is passed via `PI_ORCHESTRATOR_*` env vars.
+- Question bubbling uses a per-child authenticated localhost TCP JSONL channel (`ask_parent` in child, `wait_subagent`/`answer_subagent` in parent). Only the top-level agent has `ask_user`.
+- Serial mode (`serial: true`, `/orchestrator serial on|off`, `--orchestrator-serial`) forces one active child per agent and blocking spawn/answer yield semantics for single-slot local inference.
+- Child processes disable Pi's `docs` system-prompt section via `before_agent_start` and load only the orchestrator extension by default (`childExtensions` can add more).
+
 ### prompt-calibration
 - Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `docs.ts`, `profiles.ts`). Sibling imports use explicit `.ts` extensions.
 - Model-specific calibration profiles (`guidelines` + optional `thinkingLevel`) live in `~/.pi/agent/calibration-profiles.json` (override with `profilesFile` / `PI_PROMPT_CALIBRATION_PROFILES_FILE`). No active profile = stock Pi (no guidelines section, no thinking-level change).
@@ -59,7 +67,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all seven extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), orchestrator (config, prompt, events, IPC, manager state machine, fake-child end-to-end), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 

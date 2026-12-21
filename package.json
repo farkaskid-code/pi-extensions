@@ -2,7 +2,7 @@
   "name": "pi-extensions",
   "version": "0.1.0",
   "private": true,
-  "description": "Personal Pi coding-agent extensions: ui-changes, guard, lsp-diag, delegate, prompt-calibration, awareness.",
+  "description": "Personal Pi coding-agent extensions: ui-changes, guard, lsp-diag, delegate, orchestrator, prompt-calibration, awareness.",
   "type": "module",
   "pi": {
     "extensions": [
@@ -11,6 +11,7 @@
       "./extensions/guard.ts",
       "./extensions/lsp-diag.ts",
       "./extensions/lsp-nav.ts",
+    "./extensions/orchestrator.ts",
       "./extensions/prompt-calibration.ts",
       "./extensions/ui-changes.ts"
     ]

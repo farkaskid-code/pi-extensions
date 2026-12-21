@@ -1,0 +1,341 @@
+/**
+ * SubagentManager: owns the per-agent child registry, event queues, wait/answer
+ * state machine, concurrency/depth limits, and serial-mode single-flight rules.
+ */
+
+import { ChildAgent, type ChildAgentOptions } from "./child.ts";
+import {
+  resolveModelForDepth,
+  resolveThinkingForDepth,
+  type OrchestratorConfig,
+  type ThinkingLevel,
+} from "./config.ts";
+import type { WorkerSnapshot } from "./events.ts";
+import { HEALTH_TIMEOUT_MS } from "./limits.ts";
+import type {
+  ChildEvent,
+  ChildQuestion,
+  ChildResult,
+  ChildStatus,
+  ChildSummary,
+  ManagerEvent,
+} from "./types.ts";
+
+export interface ChildHandle {
+  readonly childId: string;
+  start(): Promise<void>;
+  answer(questionId: string | undefined, answer: string): boolean;
+  cancel(reason?: string): Promise<ChildResult>;
+  dispose(): Promise<void>;
+  getStatus(): ChildStatus;
+  getPendingQuestions(): ChildQuestion[];
+  getSummary(): ChildSummary;
+}
+
+export interface ManagerOptions {
+  cwd: string;
+  projectTrusted: boolean;
+  extensionPath: string;
+  getConfig: () => Promise<OrchestratorConfig>;
+  /** Explicit serial override (command/flag/env); config.serial is used when undefined. */
+  isSerial: () => boolean | undefined;
+  /** Test seam: override child construction. */
+  createChild?: (options: ChildAgentOptions) => ChildHandle;
+}
+
+export interface SpawnRequest {
+  task: string;
+  title?: string;
+  context?: string;
+  files?: string[];
+  verify?: string;
+  /** Child depth (top-level spawns depth 1). */
+  depth: number;
+  /** Optional absolute max depth cap for this child's subtree. */
+  maxDepth?: number;
+  model?: string;
+  thinking?: ThinkingLevel;
+  activeModel?: { provider?: string; id?: string };
+  parentThinking?: ThinkingLevel;
+  onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
+}
+
+export interface SpawnResult {
+  childId: string;
+  event?: ManagerEvent;
+}
+
+export interface AnswerResult {
+  childId: string;
+  event?: ManagerEvent;
+}
+
+async function checkHealth(url: string): Promise<void> {
+  const timeoutSignal = AbortSignal.timeout(HEALTH_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { signal: timeoutSignal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`Worker server unreachable at ${url} (${message}).`);
+  }
+}
+
+export class SubagentManager {
+  private readonly options: ManagerOptions;
+  private readonly createChild: (options: ChildAgentOptions) => ChildHandle;
+  private readonly children = new Map<string, ChildHandle>();
+  private readonly queues = new Map<string, ChildEvent[]>();
+  private readonly waiters = new Set<() => void>();
+  private counter = 0;
+  private spawnedCount = 0;
+
+  constructor(options: ManagerOptions) {
+    this.options = options;
+    this.createChild = options.createChild ?? ((childOptions) => new ChildAgent(childOptions));
+  }
+
+  async spawn(request: SpawnRequest): Promise<SpawnResult> {
+    const task = request.task.trim();
+    if (!task) throw new Error("A non-empty `task` description is required.");
+    if (!Number.isInteger(request.depth) || request.depth < 1) {
+      throw new Error(`Invalid child depth: ${request.depth}`);
+    }
+
+    const config = await this.options.getConfig();
+    const serial = this.options.isSerial() ?? config.serial;
+    const requestedMaxDepth =
+      request.maxDepth !== undefined && Number.isFinite(request.maxDepth)
+        ? Math.max(0, Math.trunc(request.maxDepth))
+        : undefined;
+    const effectiveMaxDepth = Math.min(
+      config.maxDepth,
+      requestedMaxDepth ?? config.maxDepth,
+    );
+    if (request.depth > effectiveMaxDepth) {
+      throw new Error(
+        `Delegation blocked: child depth ${request.depth} exceeds maxDepth (${effectiveMaxDepth}).`,
+      );
+    }
+
+    const active = this.list().filter(
+      (child) => child.status === "running" || child.status === "waiting_for_answer",
+    );
+    if (serial) {
+      if (active.length > 0) {
+        throw new Error(
+          `Serial mode: active subagent ${active[0].childId}; answer or cancel it before spawning another.`,
+        );
+      }
+    } else if (active.length >= config.maxConcurrency) {
+      throw new Error(
+        `Concurrency limit reached (${config.maxConcurrency} active subagents). Wait for one to finish before spawning another.`,
+      );
+    }
+
+    if (this.spawnedCount >= config.maxChildren) {
+      throw new Error(
+        `Subagent limit reached (${config.maxChildren} children spawned by this agent).`,
+      );
+    }
+
+    if (config.healthUrl) {
+      await checkHealth(config.healthUrl);
+    }
+
+    const model = resolveModelForDepth(
+      config,
+      request.depth,
+      request.model,
+      request.activeModel,
+    );
+    const thinking = resolveThinkingForDepth(
+      config,
+      request.depth,
+      request.thinking,
+      request.parentThinking,
+    );
+
+    const childId = `s${++this.counter}`;
+    const child = this.createChild({
+      childId,
+      title: request.title,
+      depth: request.depth,
+      maxDepth: effectiveMaxDepth,
+      serial,
+      task,
+      context: request.context,
+      files: request.files,
+      verify: request.verify,
+      model,
+      thinking,
+      cwd: this.options.cwd,
+      projectTrusted: this.options.projectTrusted,
+      timeoutMs: config.timeoutMs,
+      extensionPath: this.options.extensionPath,
+      childExtensions: config.childExtensions,
+      onEvent: (event) => this.enqueue(event),
+      onProgress: request.onProgress,
+    });
+
+    this.children.set(childId, child);
+    this.spawnedCount++;
+    try {
+      await child.start();
+    } catch (err) {
+      this.children.delete(childId);
+      this.queues.delete(childId);
+      this.spawnedCount = Math.max(0, this.spawnedCount - 1);
+      throw err;
+    }
+
+    if (serial) {
+      const event = await this.waitForEvent({ childId });
+      return { childId, event };
+    }
+    return { childId };
+  }
+
+  async answer(
+    childId: string,
+    answer: string,
+    opts: { wait?: boolean } = {},
+  ): Promise<AnswerResult> {
+    const child = this.children.get(childId);
+    if (!child) throw new Error(`Unknown subagent: ${childId}`);
+    const pending = child.getPendingQuestions();
+    if (pending.length === 0) {
+      throw new Error(`Subagent ${childId} has no pending question.`);
+    }
+    const ok = child.answer(pending[0].id, answer);
+    if (!ok) throw new Error(`Failed to deliver answer to subagent ${childId}.`);
+    if (opts.wait) {
+      const event = await this.waitForEvent({ childId });
+      return { childId, event };
+    }
+    return { childId };
+  }
+
+  async waitForEvent(opts: { childId?: string; timeoutMs?: number } = {}): Promise<ManagerEvent> {
+    const { childId } = opts;
+    if (childId && !this.children.has(childId)) {
+      throw new Error(`Unknown subagent: ${childId}`);
+    }
+
+    const waitTimeoutMs =
+      opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs)
+        ? Math.max(0, opts.timeoutMs)
+        : undefined;
+    const deadline = waitTimeoutMs !== undefined ? Date.now() + waitTimeoutMs : undefined;
+
+    while (true) {
+      const event = this.takeEvent(childId);
+      if (event) return event;
+
+      if (childId) {
+        const child = this.children.get(childId);
+        if (!child) throw new Error(`Unknown subagent: ${childId}`);
+        if (child.getStatus() === "waiting_for_answer") {
+          return { type: "needs_answer", children: [child.getSummary()] };
+        }
+      } else {
+        const active = this.list();
+        if (active.length === 0) return { type: "idle" };
+        if (active.every((child) => child.status === "waiting_for_answer")) {
+          return { type: "needs_answer", children: active };
+        }
+      }
+
+      const remaining = deadline !== undefined ? deadline - Date.now() : undefined;
+      if (remaining !== undefined && remaining <= 0) {
+        return { type: "timeout_wait", active: this.list() };
+      }
+      await this.waitForNotification(remaining);
+    }
+  }
+
+  list(): ChildSummary[] {
+    return [...this.children.values()].map((child) => child.getSummary());
+  }
+
+  async cancel(childId: string): Promise<ChildResult> {
+    const child = this.children.get(childId);
+    if (!child) throw new Error(`Unknown subagent: ${childId}`);
+    const result = await child.cancel("Cancelled by parent");
+    this.children.delete(childId);
+    this.queues.delete(childId);
+    this.notify();
+    return result;
+  }
+
+  async disposeAll(): Promise<void> {
+    const children = [...this.children.values()];
+    this.children.clear();
+    this.notify();
+    await Promise.allSettled(children.map((child) => child.dispose()));
+    this.queues.clear();
+  }
+
+  private enqueue(event: ChildEvent): void {
+    if (event.type === "question") {
+      const queue = this.queues.get(event.childId) ?? [];
+      queue.push(event);
+      this.queues.set(event.childId, queue);
+    } else {
+      // Terminal events supersede any undelivered question for this child.
+      this.queues.set(event.childId, [event]);
+    }
+    this.notify();
+  }
+
+  private takeEvent(childId?: string): ManagerEvent | undefined {
+    if (childId) {
+      const queue = this.queues.get(childId);
+      if (!queue || queue.length === 0) return undefined;
+      const event = queue.shift()!;
+      if (queue.length === 0) this.queues.delete(childId);
+      if (event.type !== "question") {
+        this.children.delete(childId);
+        this.queues.delete(childId);
+      }
+      return event;
+    }
+
+    for (const id of [...this.children.keys()]) {
+      const queue = this.queues.get(id);
+      if (!queue || queue.length === 0) continue;
+      const event = queue.shift()!;
+      if (queue.length === 0) this.queues.delete(id);
+      if (event.type !== "question") {
+        this.children.delete(id);
+        this.queues.delete(id);
+      }
+      return event;
+    }
+    return undefined;
+  }
+
+  private notify(): void {
+    const waiters = [...this.waiters];
+    this.waiters.clear();
+    for (const resolve of waiters) resolve();
+  }
+
+  private waitForNotification(timeoutMs?: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        this.waiters.delete(done);
+        resolve();
+      };
+      this.waiters.add(done);
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(done, timeoutMs);
+      }
+    });
+  }
+}
