@@ -113,6 +113,10 @@ function parseArgs(argv) {
     model: DEFAULT_MODEL,
     thinking: "high",
     timeoutMs: 2700000,
+    contextBudgetTotal: 0,
+    contextBudgetReserve: 16000,
+    serverContextSlots: 1,
+    defaultChildContextBudget: 0,
     out: RESULTS_DIR,
     keep: false,
   };
@@ -124,6 +128,10 @@ function parseArgs(argv) {
     else if (a === "--model") opts.model = argv[++i];
     else if (a === "--thinking") opts.thinking = argv[++i];
     else if (a === "--timeout") opts.timeoutMs = Number(argv[++i]);
+    else if (a === "--context-budget-total") opts.contextBudgetTotal = Number(argv[++i]);
+    else if (a === "--context-budget-reserve") opts.contextBudgetReserve = Number(argv[++i]);
+    else if (a === "--server-slots") opts.serverContextSlots = Number(argv[++i]);
+    else if (a === "--default-child-context-budget") opts.defaultChildContextBudget = Number(argv[++i]);
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--keep") opts.keep = true;
     else throw new Error(`unknown arg: ${a}`);
@@ -328,6 +336,10 @@ async function main() {
           model: "inherit",
           thinking: opts.thinking,
           ...suite.orchestratorConfig,
+          contextBudgetTotal: opts.contextBudgetTotal,
+          contextBudgetReserve: opts.contextBudgetReserve,
+          serverContextSlots: opts.serverContextSlots,
+          defaultChildContextBudget: opts.defaultChildContextBudget,
           serial: true,
           debugDir,
         },
@@ -391,6 +403,12 @@ async function main() {
     seed: opts.seed,
     model: opts.model,
     thinking: opts.thinking,
+    contextBudget: {
+      total: opts.contextBudgetTotal,
+      reserve: opts.contextBudgetReserve,
+      serverSlots: opts.serverContextSlots,
+      defaultChild: opts.defaultChildContextBudget,
+    },
     runDir,
     wallMs: run.wallMs,
     exitCode: run.code,

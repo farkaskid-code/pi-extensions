@@ -51,6 +51,19 @@ describe("system prompt sections", () => {
     });
     expect(limited).toContain("at most 2 active subagents at once");
     expect(limited).toContain("total budget of 16 spawned subagents");
+
+    const budgeted = buildOrchestratorSystemPromptSection({
+      serial: false,
+      maxConcurrency: 2,
+      contextBudgetTotal: 128000,
+      contextBudgetReserve: 16000,
+      serverContextSlots: 2,
+      childContextPool: 112000,
+      defaultChildContextBudget: 56000,
+    });
+    expect(budgeted).toContain("Context budget: 128000 tokens total across 2 server slots");
+    expect(budgeted).toContain("112000 available to children");
+    expect(budgeted).toContain("Default child context budget is 56000 tokens");
   });
 
   it("builds role-specific spawn and answer guidelines", () => {

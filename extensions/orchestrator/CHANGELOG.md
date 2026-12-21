@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 - 2026-12-21
+
+- Added slot-aware context budgeting: `contextBudgetTotal`, `contextBudgetReserve`, `serverContextSlots`, and `defaultChildContextBudget`.
+- Added `spawn_subagent.contextBudget` and active context-token leases in the root budget server; leases are released on completion/cancel/timeout/startup failure.
+- Effective concurrency is capped by `serverContextSlots` when context budgeting is enabled.
+- Added per-child agent directories with Pi compaction overrides so children compact before exceeding their allocated context budget.
+- Orchestrator prompt and `/orchestrator status` now report context budget, child pool, and effective concurrency.
+
 ## 0.5.0 - 2026-12-21
 
 - Cancel/timeout/shutdown now also terminates active detached descendants reported by child delegation summaries.

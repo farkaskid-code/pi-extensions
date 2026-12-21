@@ -481,6 +481,124 @@ describe("SubagentManager", () => {
     expect(serial.children[0].progressCallback).toBeUndefined();
   });
 
+  it("allocates default context budgets across server slots and caps concurrency", async () => {
+    let leaseCounter = 0;
+    const released: string[] = [];
+    const { manager, children } = makeManager(
+      {
+        maxConcurrency: 4,
+        contextBudgetTotal: 128000,
+        contextBudgetReserve: 16000,
+        serverContextSlots: 2,
+      },
+      false,
+      {
+        reserveContextBudget: async () => `ctx-${++leaseCounter}`,
+        releaseContextBudget: async (leaseId) => {
+          released.push(leaseId);
+        },
+        resolveModelContextWindow: () => 128000,
+      },
+    );
+    const first = await manager.spawn({
+      task: "one",
+      depth: 1,
+      activeModel: { provider: "p", id: "m" },
+    });
+    const second = await manager.spawn({
+      task: "two",
+      depth: 1,
+      activeModel: { provider: "p", id: "m" },
+    });
+    expect(children[0].options.contextBudget).toBe(56000);
+    expect(children[1].options.contextBudget).toBe(56000);
+    expect(children[0].options.modelContextWindow).toBe(128000);
+    expect(children[0].options.modelKey).toBe("p/m");
+    await expect(manager.spawn({ task: "three", depth: 1 })).rejects.toThrow(
+      /Concurrency limit reached \(2/,
+    );
+    await manager.cancel(first.childId);
+    await manager.cancel(second.childId);
+    expect(released).toEqual(["ctx-1", "ctx-2"]);
+  });
+
+  it("honors explicit contextBudget and rejects budgets over the child pool", async () => {
+    const { manager, children } = makeManager(
+      {
+        maxConcurrency: 2,
+        contextBudgetTotal: 128000,
+        contextBudgetReserve: 16000,
+        serverContextSlots: 2,
+      },
+      false,
+      {
+        reserveContextBudget: async () => "ctx",
+        releaseContextBudget: async () => {},
+        resolveModelContextWindow: () => 128000,
+      },
+    );
+    const first = await manager.spawn({ task: "one", depth: 1, contextBudget: 40000 });
+    expect(children[0].options.contextBudget).toBe(40000);
+    await expect(
+      manager.spawn({ task: "two", depth: 1, contextBudget: 120000 }),
+    ).rejects.toThrow(/exceeds child context pool/);
+    await manager.cancel(first.childId);
+  });
+
+  it("rejects spawn when the context budget is exhausted", async () => {
+    const { manager } = makeManager(
+      {
+        maxConcurrency: 2,
+        contextBudgetTotal: 128000,
+        contextBudgetReserve: 16000,
+        serverContextSlots: 2,
+      },
+      false,
+      {
+        reserveContextBudget: async () => undefined,
+        releaseContextBudget: async () => {},
+        resolveModelContextWindow: () => 128000,
+      },
+    );
+    await expect(manager.spawn({ task: "one", depth: 1 })).rejects.toThrow(
+      /Context budget exhausted/,
+    );
+  });
+
+  it("releases context leases on completion, cancel, and startup failure", async () => {
+    let leaseCounter = 0;
+    const released: string[] = [];
+    const { manager, children } = makeManager(
+      {
+        maxConcurrency: 2,
+        contextBudgetTotal: 128000,
+        contextBudgetReserve: 16000,
+        serverContextSlots: 2,
+      },
+      false,
+      {
+        reserveContextBudget: async () => `ctx-${++leaseCounter}`,
+        releaseContextBudget: async (leaseId) => {
+          released.push(leaseId);
+        },
+        resolveModelContextWindow: () => 128000,
+      },
+    );
+    await manager.spawn({ task: "one", depth: 1 });
+    children[0].complete("done");
+    await manager.waitForEvent();
+    expect(released).toContain("ctx-1");
+
+    await manager.spawn({ task: "two", depth: 1 });
+    await manager.cancel("s2");
+    expect(released).toContain("ctx-2");
+
+    await expect(manager.spawn({ task: "fail-start", depth: 1 })).rejects.toThrow(
+      /simulated start failure/,
+    );
+    expect(released).toContain("ctx-3");
+  });
+
   it("reports completed children as not active when answering", async () => {
     const { manager, children } = makeManager();
     await manager.spawn({ task: "work", depth: 1 });

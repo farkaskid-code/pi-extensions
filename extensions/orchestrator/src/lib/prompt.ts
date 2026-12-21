@@ -31,6 +31,11 @@ export function buildOrchestratorSystemPromptSection(opts: {
   serial: boolean;
   maxConcurrency?: number;
   maxTotalAgents?: number;
+  contextBudgetTotal?: number;
+  contextBudgetReserve?: number;
+  serverContextSlots?: number;
+  childContextPool?: number;
+  defaultChildContextBudget?: number;
 }): string {
   const serialRules = opts.serial
     ? [
@@ -48,6 +53,20 @@ export function buildOrchestratorSystemPromptSection(opts: {
   if (opts.maxTotalAgents !== undefined) {
     serialRules.push(
       `The whole tree has a total budget of ${opts.maxTotalAgents} spawned subagents; do not waste it on unnecessary recon or duplicate work.`,
+    );
+  }
+  if (opts.contextBudgetTotal !== undefined && opts.contextBudgetTotal > 0) {
+    const slots = opts.serverContextSlots ?? 1;
+    const pool = opts.childContextPool ?? 0;
+    const reserve = opts.contextBudgetReserve ?? 0;
+    const defaultBudget = opts.defaultChildContextBudget ?? 0;
+    serialRules.push(
+      `Context budget: ${opts.contextBudgetTotal} tokens total across ${slots} server slot${slots === 1 ? "" : "s"}, ${reserve} reserved for the orchestrator, ${pool} available to children.`,
+    );
+    serialRules.push(
+      defaultBudget > 0
+        ? `Default child context budget is ${defaultBudget} tokens; use spawn_subagent.contextBudget to allocate a different budget when needed.`
+        : `Default child context budget is the available child pool divided by the effective concurrency limit; use spawn_subagent.contextBudget to allocate a different budget when needed.`,
     );
   }
 

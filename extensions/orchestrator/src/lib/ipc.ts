@@ -339,15 +339,20 @@ export function sendParentSummary(options: SendParentSummaryOptions): Promise<vo
 export interface BudgetServerOptions {
   token: string;
   maxAgents: number;
+  maxContextTokens?: number;
 }
 
 export interface BudgetServer {
   address: string;
   port: number;
   readonly maxAgents: number;
+  readonly maxContextTokens: number;
   remaining(): number;
   reserve(): string | undefined;
   release(leaseId: string): void;
+  remainingContext(): number;
+  reserveContext(tokens: number): string | undefined;
+  releaseContext(leaseId: string): void;
   close(): Promise<void>;
 }
 
@@ -355,8 +360,16 @@ export interface BudgetServer {
 export async function startBudgetServer(options: BudgetServerOptions): Promise<BudgetServer> {
   const connections = new Set<Socket>();
   const maxAgents = Math.max(0, Math.trunc(options.maxAgents));
+  const maxContextTokens = Math.max(0, Math.trunc(options.maxContextTokens ?? 0));
   const leases = new Set<string>();
+  const contextLeases = new Map<string, number>();
   let leaseCounter = 0;
+  let contextLeaseCounter = 0;
+  const contextUsed = () => {
+    let total = 0;
+    for (const tokens of contextLeases.values()) total += tokens;
+    return total;
+  };
 
   const server: Server = createServer((socket) => {
     if (connections.size >= MAX_IPC_CONNECTIONS) {
@@ -403,6 +416,31 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
         const released =
           typeof raw.leaseId === "string" && leases.delete(raw.leaseId);
         socket.write(serializeJsonLine({ type: "released", id: raw.id, released }));
+      } else if (
+        raw.type === "reserve_context" &&
+        typeof raw.id === "string" &&
+        typeof raw.tokens === "number"
+      ) {
+        const tokens = Math.max(0, Math.trunc(raw.tokens));
+        const granted =
+          tokens > 0 && contextUsed() + tokens <= maxContextTokens;
+        let leaseId: string | undefined;
+        if (granted) {
+          leaseId = `ctx_${++contextLeaseCounter}_${Math.random().toString(36).slice(2)}`;
+          contextLeases.set(leaseId, tokens);
+        }
+        socket.write(
+          serializeJsonLine({
+            type: "reserved_context",
+            id: raw.id,
+            granted,
+            leaseId,
+            remaining: maxContextTokens - contextUsed(),
+          }),
+        );
+      } else if (raw.type === "release_context") {
+        if (typeof raw.leaseId === "string") contextLeases.delete(raw.leaseId);
+        socket.write(serializeJsonLine({ type: "released_context", id: raw.id }));
       }
     };
 
@@ -434,6 +472,7 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
     address: `127.0.0.1:${addressInfo.port}`,
     port: addressInfo.port,
     maxAgents,
+    maxContextTokens,
     remaining: () => maxAgents - leases.size,
     reserve: () => {
       if (leases.size >= maxAgents) return undefined;
@@ -443,6 +482,19 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
     },
     release: (leaseId: string) => {
       leases.delete(leaseId);
+    },
+    remainingContext: () => maxContextTokens - contextUsed(),
+    reserveContext: (tokens: number) => {
+      const normalized = Math.max(0, Math.trunc(tokens));
+      if (normalized <= 0 || contextUsed() + normalized > maxContextTokens) {
+        return undefined;
+      }
+      const leaseId = `ctx_${++contextLeaseCounter}_${Math.random().toString(36).slice(2)}`;
+      contextLeases.set(leaseId, normalized);
+      return leaseId;
+    },
+    releaseContext: (leaseId: string) => {
+      contextLeases.delete(leaseId);
     },
     async close(): Promise<void> {
       for (const socket of connections) socket.destroy();
@@ -536,6 +588,111 @@ export function releaseBudget(options: ReleaseBudgetOptions): Promise<void> {
       for (const raw of decoder.push(chunk)) {
         if (!isRecord(raw)) continue;
         if (raw.type === "released" && raw.id === id) finish();
+      }
+    });
+    socket.on("error", (error) => finish(error));
+    socket.on("close", () => finish(new Error("Budget server connection closed")));
+  });
+}
+
+export interface ReserveContextBudgetOptions {
+  address: string;
+  token: string;
+  tokens: number;
+}
+
+/** Child-side request for a context-token lease from the root budget server. */
+export function reserveContextBudget(
+  options: ReserveContextBudgetOptions,
+): Promise<string | undefined> {
+  return new Promise<string | undefined>((resolve, reject) => {
+    const parsed = parseAddress(options.address);
+    if (!parsed) {
+      reject(new Error(`Invalid orchestrator budget address: ${options.address}`));
+      return;
+    }
+    const id = `c_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const socket = createConnection({ host: parsed.host, port: parsed.port });
+    const decoder = new JsonLineDecoder();
+    let settled = false;
+    const finish = (error: Error | undefined, leaseId?: string) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(leaseId);
+    };
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      socket.write(serializeJsonLine({ type: "hello", token: options.token }));
+      socket.write(
+        serializeJsonLine({
+          type: "reserve_context",
+          id,
+          tokens: options.tokens,
+        }),
+      );
+    });
+    socket.on("data", (chunk: string) => {
+      for (const raw of decoder.push(chunk)) {
+        if (!isRecord(raw)) continue;
+        if (raw.type === "reserved_context" && raw.id === id) {
+          finish(
+            undefined,
+            raw.granted === true && typeof raw.leaseId === "string"
+              ? raw.leaseId
+              : undefined,
+          );
+        }
+      }
+    });
+    socket.on("error", (error) => finish(error));
+    socket.on("close", () => finish(new Error("Budget server connection closed")));
+  });
+}
+
+export interface ReleaseContextBudgetOptions {
+  address: string;
+  token: string;
+  leaseId: string;
+}
+
+/** Child-side release for a context-token lease. */
+export function releaseContextBudget(
+  options: ReleaseContextBudgetOptions,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const parsed = parseAddress(options.address);
+    if (!parsed) {
+      reject(new Error(`Invalid orchestrator budget address: ${options.address}`));
+      return;
+    }
+    const id = `rc_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const socket = createConnection({ host: parsed.host, port: parsed.port });
+    const decoder = new JsonLineDecoder();
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      socket.write(serializeJsonLine({ type: "hello", token: options.token }));
+      socket.write(
+        serializeJsonLine({
+          type: "release_context",
+          id,
+          leaseId: options.leaseId,
+        }),
+      );
+    });
+    socket.on("data", (chunk: string) => {
+      for (const raw of decoder.push(chunk)) {
+        if (!isRecord(raw)) continue;
+        if (raw.type === "released_context" && raw.id === id) finish();
       }
     });
     socket.on("error", (error) => finish(error));

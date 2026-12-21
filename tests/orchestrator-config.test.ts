@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CONFIG,
+  childContextPool,
+  effectiveMaxConcurrency,
   envConfigPatch,
   expandHomePath,
   isThinkingLevel,
@@ -15,7 +17,10 @@ import {
   resolveThinkingForDepth,
 } from "../extensions/orchestrator/src/lib/config.ts";
 import {
+  ENV_CONTEXT_BUDGET_RESERVE,
+  ENV_CONTEXT_BUDGET_TOTAL,
   ENV_DEBUG_DIR,
+  ENV_DEFAULT_CHILD_CONTEXT_BUDGET,
   ENV_DEPTH,
   ENV_HEALTH_URL,
   ENV_MAX_CHILDREN,
@@ -24,10 +29,13 @@ import {
   ENV_MAX_TOTAL_AGENTS,
   ENV_MODEL,
   ENV_SERIAL,
+  ENV_SERVER_CONTEXT_SLOTS,
   ENV_THINKING,
   MAX_ALLOWED_CHILDREN,
+  MAX_ALLOWED_CONTEXT_TOKENS,
   MAX_ALLOWED_CONCURRENCY,
   MAX_ALLOWED_DEPTH,
+  MAX_ALLOWED_SERVER_SLOTS,
   MAX_ALLOWED_TOTAL_AGENTS,
   MAX_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
@@ -57,6 +65,10 @@ describe("normalizeConfigPatch", () => {
         maxConcurrency: 0,
         maxChildren: 999,
         maxTotalAgents: 999,
+        contextBudgetTotal: 999999999,
+        contextBudgetReserve: 16000,
+        serverContextSlots: 99,
+        defaultChildContextBudget: 56000,
         timeoutMs: 100,
         serial: true,
         healthUrl: "http://192.168.137.1:8080/health",
@@ -71,6 +83,10 @@ describe("normalizeConfigPatch", () => {
       maxConcurrency: 1,
       maxChildren: MAX_ALLOWED_CHILDREN,
       maxTotalAgents: MAX_ALLOWED_TOTAL_AGENTS,
+      contextBudgetTotal: MAX_ALLOWED_CONTEXT_TOKENS,
+      contextBudgetReserve: 16000,
+      serverContextSlots: MAX_ALLOWED_SERVER_SLOTS,
+      defaultChildContextBudget: 56000,
       timeoutMs: MIN_TIMEOUT_MS,
       serial: true,
       healthUrl: "http://192.168.137.1:8080/health",
@@ -142,6 +158,10 @@ describe("mergeOrchestratorConfig and env overrides", () => {
         [ENV_MAX_CONCURRENCY]: "3",
         [ENV_MAX_CHILDREN]: "4",
         [ENV_MAX_TOTAL_AGENTS]: "12",
+        [ENV_CONTEXT_BUDGET_TOTAL]: "128000",
+        [ENV_CONTEXT_BUDGET_RESERVE]: "16000",
+        [ENV_SERVER_CONTEXT_SLOTS]: "2",
+        [ENV_DEFAULT_CHILD_CONTEXT_BUDGET]: "56000",
         [ENV_MAX_DEPTH]: "abc",
         [ENV_SERIAL]: "on",
         [ENV_THINKING]: "low",
@@ -152,6 +172,10 @@ describe("mergeOrchestratorConfig and env overrides", () => {
       maxConcurrency: 3,
       maxChildren: 4,
       maxTotalAgents: 12,
+      contextBudgetTotal: 128000,
+      contextBudgetReserve: 16000,
+      serverContextSlots: 2,
+      defaultChildContextBudget: 56000,
       serial: true,
       thinking: "low",
       healthUrl: "http://127.0.0.1:8080/health",
@@ -250,6 +274,29 @@ describe("depth, serial, model, and thinking resolution", () => {
         depthBudget: 0,
       }),
     ).toBe(1);
+  });
+
+  it("computes effective concurrency and child context pool", () => {
+    const disabled = mergeOrchestratorConfig({ maxConcurrency: 4, contextBudgetTotal: 0 });
+    expect(effectiveMaxConcurrency(disabled)).toBe(4);
+    expect(childContextPool(disabled)).toBe(0);
+
+    const twoSlots = mergeOrchestratorConfig({
+      maxConcurrency: 4,
+      contextBudgetTotal: 128000,
+      contextBudgetReserve: 16000,
+      serverContextSlots: 2,
+    });
+    expect(effectiveMaxConcurrency(twoSlots)).toBe(2);
+    expect(childContextPool(twoSlots)).toBe(112000);
+
+    const oneSlot = mergeOrchestratorConfig({
+      maxConcurrency: 4,
+      contextBudgetTotal: 128000,
+      contextBudgetReserve: 16000,
+      serverContextSlots: 1,
+    });
+    expect(effectiveMaxConcurrency(oneSlot)).toBe(1);
   });
 
   it("expands leading ~ in paths", () => {

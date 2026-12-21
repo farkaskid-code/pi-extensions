@@ -30,6 +30,8 @@ import { Type } from "typebox";
 import {
   DEFAULT_CONFIG,
   THINKING_LEVELS,
+  childContextPool,
+  effectiveMaxConcurrency,
   isThinkingLevel,
   parseDepth,
   parseSerialEnv,
@@ -41,7 +43,9 @@ import { clearConfigCache, loadOrchestratorConfig } from "./lib/config-io.ts";
 import {
   askParent,
   releaseBudget,
+  releaseContextBudget,
   reserveBudget,
+  reserveContextBudget,
   sendParentSummary,
   startBudgetServer,
   type BudgetServer,
@@ -159,6 +163,12 @@ const SpawnSubagentParams = Type.Object({
         "Optional execution timeout for this child in milliseconds (clamped to the configured bounds).",
     }),
   ),
+  contextBudget: Type.Optional(
+    Type.Number({
+      description:
+        "Optional context-token budget for this child. When set, Pi compacts this child before exceeding the budget.",
+    }),
+  ),
 });
 
 const WaitSubagentParams = Type.Object({
@@ -267,7 +277,14 @@ export default function (pi: ExtensionAPI) {
 
   async function ensureBudgetServer(cfg: OrchestratorConfig): Promise<void> {
     if (isChild) return;
-    if (budgetServer && budgetServer.maxAgents === cfg.maxTotalAgents) return;
+    const maxContextTokens = childContextPool(cfg);
+    if (
+      budgetServer &&
+      budgetServer.maxAgents === cfg.maxTotalAgents &&
+      budgetServer.maxContextTokens === maxContextTokens
+    ) {
+      return;
+    }
     if (budgetServer) {
       await budgetServer.close().catch(() => {});
       budgetServer = undefined;
@@ -276,6 +293,7 @@ export default function (pi: ExtensionAPI) {
     budgetServer = await startBudgetServer({
       token,
       maxAgents: cfg.maxTotalAgents,
+      maxContextTokens,
     });
     process.env[ENV_BUDGET_ADDR] = budgetServer.address;
     process.env[ENV_BUDGET_TOKEN] = token;
@@ -288,6 +306,24 @@ export default function (pi: ExtensionAPI) {
     }
     delete process.env[ENV_BUDGET_ADDR];
     delete process.env[ENV_BUDGET_TOKEN];
+  }
+
+  function resolveModelContextWindow(
+    ctx: ExtensionContext,
+    model: string | undefined,
+  ): number | undefined {
+    if (!model) return ctx.model?.contextWindow;
+    const slash = model.indexOf("/");
+    if (slash > 0) {
+      const provider = model.slice(0, slash);
+      const id = model.slice(slash + 1);
+      const found = ctx.modelRegistry.find(provider, id);
+      if (found?.contextWindow) return found.contextWindow;
+    }
+    const found = ctx.modelRegistry
+      .getAll()
+      .find((entry) => `${entry.provider}/${entry.id}` === model || entry.id === model);
+    return found?.contextWindow ?? ctx.model?.contextWindow;
   }
 
   function getManager(ctx: ExtensionContext): SubagentManager {
@@ -320,6 +356,29 @@ export default function (pi: ExtensionAPI) {
           : async (leaseId) => {
               budgetServer?.release(leaseId);
             },
+        reserveContextBudget: isChild
+          ? childBudgetAddress && childBudgetToken
+            ? (tokens) =>
+                reserveContextBudget({
+                  address: childBudgetAddress,
+                  token: childBudgetToken,
+                  tokens,
+                })
+            : undefined
+          : async (tokens) => budgetServer?.reserveContext(tokens),
+        releaseContextBudget: isChild
+          ? childBudgetAddress && childBudgetToken
+            ? (leaseId) =>
+                releaseContextBudget({
+                  address: childBudgetAddress,
+                  token: childBudgetToken,
+                  leaseId,
+                })
+            : undefined
+          : async (leaseId) => {
+              budgetServer?.releaseContext(leaseId);
+            },
+        resolveModelContextWindow: (model) => resolveModelContextWindow(ctx, model),
         getConfig: () => loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted()),
         onTreeChange: isChild ? () => scheduleSummaryToParent() : undefined,
         isSerial: () => {
@@ -500,6 +559,7 @@ export default function (pi: ExtensionAPI) {
             model: params.model,
             thinking: isThinkingLevel(params.thinking) ? params.thinking : undefined,
             timeoutMs: params.timeoutMs,
+            contextBudget: params.contextBudget,
             signal,
             activeModel: ctx.model,
             parentThinking: ctx.thinkingLevel,
@@ -711,6 +771,11 @@ export default function (pi: ExtensionAPI) {
             `  maxConcurrency: ${cfg.maxConcurrency}`,
             `  maxChildren: ${cfg.maxChildren}`,
             `  maxTotalAgents: ${cfg.maxTotalAgents}`,
+            `  contextBudgetTotal: ${cfg.contextBudgetTotal}`,
+            `  contextBudgetReserve: ${cfg.contextBudgetReserve}`,
+            `  serverContextSlots: ${cfg.serverContextSlots}`,
+            `  childContextPool: ${childContextPool(cfg)}`,
+            `  effectiveMaxConcurrency: ${effectiveMaxConcurrency(cfg)}`,
             `  timeoutMs: ${cfg.timeoutMs}`,
             `  active subagents: ${active.length}`,
           ];
@@ -934,8 +999,13 @@ export default function (pi: ExtensionAPI) {
       event.systemPromptOptions.sections.orchestrator =
         buildOrchestratorSystemPromptSection({
           serial: effectiveSerial(config),
-          maxConcurrency: config.maxConcurrency,
+          maxConcurrency: effectiveMaxConcurrency(config),
           maxTotalAgents: config.maxTotalAgents,
+          contextBudgetTotal: config.contextBudgetTotal,
+          contextBudgetReserve: config.contextBudgetReserve,
+          serverContextSlots: config.serverContextSlots,
+          childContextPool: childContextPool(config),
+          defaultChildContextBudget: config.defaultChildContextBudget,
         });
     }
   });

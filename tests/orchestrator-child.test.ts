@@ -170,6 +170,49 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     }
   });
 
+  it("passes a per-child agent dir for context budgets and releases the lease", async () => {
+    await installFakeChild();
+    const debugDir = join(tempDir!, "debug");
+    const config = mergeOrchestratorConfig(DEFAULT_CONFIG, {
+      timeoutMs: 10_000,
+      contextBudgetTotal: 128000,
+      contextBudgetReserve: 16000,
+      serverContextSlots: 1,
+      defaultChildContextBudget: 56000,
+      debugDir,
+    });
+    let releasedLease: string | undefined;
+    const manager = new SubagentManager({
+      cwd: tempDir ?? process.cwd(),
+      projectTrusted: false,
+      extensionPath: "/tmp/orchestrator.ts",
+      getConfig: async () => config,
+      isSerial: () => undefined,
+      reserveContextBudget: async () => "ctx-1",
+      releaseContextBudget: async (leaseId) => {
+        releasedLease = leaseId;
+      },
+      resolveModelContextWindow: () => 128000,
+    });
+    try {
+      await manager.spawn({
+        task: "do work",
+        depth: 1,
+        activeModel: { provider: "p", id: "m" },
+      });
+      await manager.waitForEvent();
+      await manager.answer("s1", "A");
+      await manager.waitForEvent();
+      expect(releasedLease).toBe("ctx-1");
+      const meta = JSON.parse(await readFile(join(debugDir, "s1.meta.json"), "utf8"));
+      const idx = meta.args.indexOf("--agent-dir");
+      expect(idx).toBeGreaterThanOrEqual(0);
+      expect(meta.args[idx + 1]).toContain("pi-orch-agent-");
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
   it("rejects and refunds budget when the child binary cannot spawn", async () => {
     previousBin = process.env[ENV_BIN];
     process.env[ENV_BIN] = "/nonexistent/orchestrator-pi";

@@ -5,6 +5,8 @@
 
 import { ChildAgent, type ChildAgentOptions } from "./child.ts";
 import {
+  childContextPool,
+  effectiveMaxConcurrency,
   resolveModelForDepth,
   resolveThinkingForDepth,
   type OrchestratorConfig,
@@ -48,6 +50,12 @@ export interface ManagerOptions {
   reserveBudget?: () => Promise<string | undefined>;
   /** Optional refund when a reserved spawn fails before the child starts. */
   releaseBudget?: (leaseId: string) => Promise<void>;
+  /** Optional active context-token budget reservation; returns a lease id. */
+  reserveContextBudget?: (tokens: number) => Promise<string | undefined>;
+  /** Release an active context-token lease when a child finishes/cancels. */
+  releaseContextBudget?: (leaseId: string) => Promise<void>;
+  /** Resolve a model's context window for per-child compaction overrides. */
+  resolveModelContextWindow?: (model: string | undefined) => number | undefined;
   /** Called when the child tree changes (spawn/question/completion/cancel). */
   onTreeChange?: () => void;
   /** Test seam: override child construction. */
@@ -67,6 +75,7 @@ export interface SpawnRequest {
   model?: string;
   thinking?: ThinkingLevel;
   timeoutMs?: number;
+  contextBudget?: number;
   signal?: AbortSignal;
   activeModel?: { provider?: string; id?: string };
   parentThinking?: ThinkingLevel;
@@ -134,6 +143,7 @@ export class SubagentManager {
   private readonly allSummaries = new Map<string, ChildSummary>();
   private readonly results = new Map<string, ChildResult>();
   private readonly queues = new Map<string, ChildEvent[]>();
+  private readonly contextLeases = new Map<string, string>();
   private readonly waiters = new Set<() => void>();
   private counter = 0;
   private spawnedCount = 0;
@@ -192,6 +202,7 @@ export class SubagentManager {
       );
     }
 
+    const maxConcurrency = effectiveMaxConcurrency(config);
     const active = this.list().filter(
       (child) => child.status === "running" || child.status === "waiting_for_answer",
     );
@@ -201,10 +212,10 @@ export class SubagentManager {
           `Serial mode: active subagent ${active[0].childId}; answer or cancel it before spawning another.`,
         );
       }
-    } else if (active.length >= config.maxConcurrency) {
+    } else if (active.length >= maxConcurrency) {
       const activeIds = active.map((child) => child.childId).join(", ");
       throw new Error(
-        `Concurrency limit reached (${config.maxConcurrency} active: ${activeIds}). Wait for one to finish before spawning another.`,
+        `Concurrency limit reached (${maxConcurrency} active: ${activeIds}). Wait for one to finish before spawning another.`,
       );
     }
 
@@ -232,6 +243,8 @@ export class SubagentManager {
     }
 
     let childStarted = false;
+    let contextLease: string | undefined;
+    let childIdForCleanup: string | undefined;
     try {
       if (request.signal?.aborted) throw new Error("Spawn aborted.");
       const model = resolveModelForDepth(
@@ -253,6 +266,50 @@ export class SubagentManager {
 
       const baseId = `s${++this.counter}`;
       const childId = this.idPrefix ? `${this.idPrefix}.${baseId.slice(1)}` : baseId;
+      childIdForCleanup = childId;
+
+      const modelContextWindow = this.options.resolveModelContextWindow?.(model);
+      const pool = childContextPool(config);
+      let requestedContextBudget: number | undefined;
+      if (request.contextBudget !== undefined && Number.isFinite(request.contextBudget)) {
+        requestedContextBudget = Math.trunc(request.contextBudget);
+      } else if (config.contextBudgetTotal > 0) {
+        if (pool <= 0) {
+          throw new Error("Context budget pool is empty; increase contextBudgetTotal or reduce contextBudgetReserve.");
+        }
+        requestedContextBudget =
+          config.defaultChildContextBudget > 0
+            ? Math.min(config.defaultChildContextBudget, pool)
+            : Math.floor(pool / Math.max(1, maxConcurrency));
+      }
+      let contextBudget: number | undefined;
+      if (requestedContextBudget !== undefined) {
+        if (requestedContextBudget <= 0) {
+          throw new Error("contextBudget must be a positive number of tokens.");
+        }
+        if (config.contextBudgetTotal > 0 && requestedContextBudget > pool) {
+          throw new Error(
+            `contextBudget ${requestedContextBudget} exceeds child context pool ${pool}.`,
+          );
+        }
+        if (modelContextWindow && requestedContextBudget > modelContextWindow) {
+          requestedContextBudget = modelContextWindow;
+        }
+        if (config.contextBudgetTotal > 0) {
+          if (!this.options.reserveContextBudget) {
+            throw new Error("Context budget server is unavailable.");
+          }
+          contextLease = await this.options.reserveContextBudget(requestedContextBudget);
+          if (!contextLease) {
+            throw new Error(
+              `Context budget exhausted: requested ${requestedContextBudget} tokens (pool ${pool}).`,
+            );
+          }
+          this.contextLeases.set(childId, contextLease);
+        }
+        contextBudget = requestedContextBudget;
+      }
+
       const child = this.createChild({
         childId,
         title: request.title,
@@ -265,6 +322,9 @@ export class SubagentManager {
         verify: request.verify,
         model,
         thinking,
+        contextBudget,
+        modelContextWindow,
+        modelKey: model,
         cwd: this.options.cwd,
         projectTrusted: this.options.projectTrusted,
         timeoutMs,
@@ -298,6 +358,7 @@ export class SubagentManager {
         this.children.delete(childId);
         this.queues.delete(childId);
         this.allSummaries.set(childId, child.getSummary());
+        this.releaseContextLease(childId);
         this.notifyTreeChange();
         throw new Error("Manager disposed.");
       }
@@ -306,6 +367,7 @@ export class SubagentManager {
         this.children.delete(childId);
         this.queues.delete(childId);
         this.allSummaries.set(childId, child.getSummary());
+        this.releaseContextLease(childId);
         this.notifyTreeChange();
         throw new Error("Spawn aborted.");
       }
@@ -321,6 +383,7 @@ export class SubagentManager {
             this.children.delete(childId);
             this.queues.delete(childId);
             this.allSummaries.set(childId, child.getSummary());
+            this.releaseContextLease(childId);
             this.notifyTreeChange();
           }
           throw err;
@@ -333,6 +396,10 @@ export class SubagentManager {
       if (budgetLease && !childStarted && this.options.releaseBudget) {
         await this.options.releaseBudget(budgetLease).catch(() => {});
       }
+      if (contextLease && !childStarted && this.options.releaseContextBudget) {
+        await this.options.releaseContextBudget(contextLease).catch(() => {});
+      }
+      if (childIdForCleanup) this.contextLeases.delete(childIdForCleanup);
       throw err;
     }
   }
@@ -441,6 +508,7 @@ export class SubagentManager {
     this.allSummaries.set(childId, child.getSummary());
     this.children.delete(childId);
     this.queues.delete(childId);
+    this.releaseContextLease(childId);
     this.notify();
     this.notifyTreeChange();
     return result;
@@ -449,6 +517,7 @@ export class SubagentManager {
   async disposeAll(): Promise<void> {
     this.disposed = true;
     const children = [...this.children.values()];
+    for (const child of children) this.releaseContextLease(child.childId);
     this.children.clear();
     this.notify();
     await Promise.allSettled(children.map((child) => child.dispose()));
@@ -464,6 +533,7 @@ export class SubagentManager {
       summary.delegation = event.result.delegation;
     }
     this.allSummaries.set(event.childId, summary);
+    if (event.type !== "question") this.releaseContextLease(event.childId);
     this.notifyTreeChange();
     if (event.type === "question") {
       const queue = this.queues.get(event.childId) ?? [];
@@ -522,6 +592,15 @@ export class SubagentManager {
       case "failed":
       default:
         return { type: "failed", ...base };
+    }
+  }
+
+  private releaseContextLease(childId: string): void {
+    const lease = this.contextLeases.get(childId);
+    if (!lease) return;
+    this.contextLeases.delete(childId);
+    if (this.options.releaseContextBudget) {
+      void this.options.releaseContextBudget(lease).catch(() => {});
     }
   }
 

@@ -3,7 +3,9 @@ import {
   JsonLineDecoder,
   askParent,
   releaseBudget,
+  releaseContextBudget,
   reserveBudget,
+  reserveContextBudget,
   sendParentSummary,
   serializeJsonLine,
   startBudgetServer,
@@ -187,6 +189,49 @@ describe("agent budget IPC", () => {
         leaseId: netLease!,
       });
       expect(server.remaining()).toBe(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("grants and releases context-token leases idempotently", async () => {
+    const server = await startBudgetServer({
+      token: "secret",
+      maxAgents: 2,
+      maxContextTokens: 100,
+    });
+    try {
+      const local = server.reserveContext(60);
+      expect(local).toBeTruthy();
+      expect(server.remainingContext()).toBe(40);
+      const net = await reserveContextBudget({
+        address: server.address,
+        token: "secret",
+        tokens: 40,
+      });
+      expect(net).toBeTruthy();
+      expect(server.remainingContext()).toBe(0);
+      expect(
+        await reserveContextBudget({
+          address: server.address,
+          token: "secret",
+          tokens: 1,
+        }),
+      ).toBeUndefined();
+      server.releaseContext(local!);
+      expect(server.remainingContext()).toBe(60);
+      await releaseContextBudget({
+        address: server.address,
+        token: "secret",
+        leaseId: net!,
+      });
+      expect(server.remainingContext()).toBe(100);
+      await releaseContextBudget({
+        address: server.address,
+        token: "secret",
+        leaseId: net!,
+      });
+      expect(server.remainingContext()).toBe(100);
     } finally {
       await server.close();
     }

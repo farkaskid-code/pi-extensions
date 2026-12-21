@@ -29,6 +29,7 @@ import {
   type QuestionPayload,
   type QuestionServer,
 } from "./ipc.ts";
+import { prepareChildAgentDir } from "./agent-dir.ts";
 import { buildChildPrompt, formatChildResult } from "./prompt.ts";
 import type {
   ChildEvent,
@@ -51,6 +52,9 @@ export interface ChildAgentOptions {
   verify?: string;
   model?: string;
   thinking?: ThinkingLevel;
+  contextBudget?: number;
+  modelContextWindow?: number;
+  modelKey?: string;
   cwd: string;
   projectTrusted: boolean;
   timeoutMs: number;
@@ -152,6 +156,7 @@ export class ChildAgent {
   private debugOut: WriteStream | undefined;
   private debugErr: WriteStream | undefined;
   private debugEvents: WriteStream | undefined;
+  private cleanupAgentDir: (() => Promise<void>) | undefined;
   private resolveTerminal!: (result: ChildResult) => void;
   private readonly terminalPromise: Promise<ChildResult>;
 
@@ -269,12 +274,31 @@ export class ChildAgent {
       delete childEnv.PI_SESSION_FILE;
       delete childEnv.PI_SESSION_ID;
 
+      if (
+        this.options.contextBudget &&
+        this.options.modelContextWindow &&
+        this.options.modelKey
+      ) {
+        const prepared = await prepareChildAgentDir({
+          childId: this.options.childId,
+          contextBudget: this.options.contextBudget,
+          modelContextWindow: this.options.modelContextWindow,
+          modelKey: this.options.modelKey,
+        });
+        if (prepared) {
+          this.cleanupAgentDir = prepared.cleanup;
+          args.push("--agent-dir", prepared.dir);
+          childEnv.PI_CODING_AGENT_DIR = prepared.dir;
+        }
+      }
+
       const bin = process.env[ENV_BIN]?.trim() || "pi";
       this.detached = process.platform !== "win32";
 
       await this.setupDebug(args, childEnv, token);
       if (this.finished || this.cancelled) {
         this.closeDebug();
+        await this.cleanupAgentDirNow();
         await this.server.close().catch(() => {});
         return;
       }
@@ -332,6 +356,7 @@ export class ChildAgent {
     } catch (err) {
       await this.server?.close().catch(() => {});
       this.closeDebug();
+      await this.cleanupAgentDirNow();
       throw err;
     }
   }
@@ -538,6 +563,12 @@ export class ChildAgent {
     }
   }
 
+  private async cleanupAgentDirNow(): Promise<void> {
+    const cleanup = this.cleanupAgentDir;
+    this.cleanupAgentDir = undefined;
+    if (cleanup) await cleanup().catch(() => {});
+  }
+
   private closeDebug(): void {
     this.debugOut?.end();
     this.debugErr?.end();
@@ -624,6 +655,7 @@ export class ChildAgent {
       error: snap.errorMessage,
     });
     this.closeDebug();
+    void this.cleanupAgentDirNow();
     this.resolveTerminal(result);
     void this.server?.close().catch(() => {});
 

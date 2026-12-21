@@ -5,13 +5,20 @@
 
 import { join } from "node:path";
 import {
+  DEFAULT_CHILD_CONTEXT_BUDGET,
+  DEFAULT_CONTEXT_BUDGET_RESERVE,
+  DEFAULT_CONTEXT_BUDGET_TOTAL,
   DEFAULT_MAX_CHILDREN,
   DEFAULT_MAX_TOTAL_AGENTS,
   DEFAULT_MAX_CONCURRENCY,
   DEFAULT_MAX_DEPTH,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
+  DEFAULT_SERVER_CONTEXT_SLOTS,
   DEFAULT_TIMEOUT_MS,
+  ENV_CONTEXT_BUDGET_RESERVE,
+  ENV_CONTEXT_BUDGET_TOTAL,
+  ENV_DEFAULT_CHILD_CONTEXT_BUDGET,
   ENV_DEPTH,
   ENV_DEBUG_DIR,
   ENV_HEALTH_URL,
@@ -21,9 +28,12 @@ import {
   ENV_MAX_TOTAL_AGENTS,
   ENV_MODEL,
   ENV_SERIAL,
+  ENV_SERVER_CONTEXT_SLOTS,
   ENV_THINKING,
   ENV_TIMEOUT_MS,
   MAX_ALLOWED_CHILDREN,
+  MAX_ALLOWED_CONTEXT_TOKENS,
+  MAX_ALLOWED_SERVER_SLOTS,
   MAX_ALLOWED_TOTAL_AGENTS,
   MAX_ALLOWED_CONCURRENCY,
   MAX_ALLOWED_DEPTH,
@@ -53,6 +63,10 @@ export interface OrchestratorConfigPatch {
   maxConcurrency?: number;
   maxChildren?: number;
   maxTotalAgents?: number;
+  contextBudgetTotal?: number;
+  contextBudgetReserve?: number;
+  serverContextSlots?: number;
+  defaultChildContextBudget?: number;
   timeoutMs?: number;
   serial?: boolean;
   healthUrl?: string | null;
@@ -74,6 +88,10 @@ export interface OrchestratorConfig {
   maxConcurrency: number;
   maxChildren: number;
   maxTotalAgents: number;
+  contextBudgetTotal: number;
+  contextBudgetReserve: number;
+  serverContextSlots: number;
+  defaultChildContextBudget: number;
   timeoutMs: number;
   serial: boolean;
   healthUrl?: string;
@@ -91,6 +109,10 @@ export const DEFAULT_CONFIG: OrchestratorConfig = {
   maxConcurrency: DEFAULT_MAX_CONCURRENCY,
   maxChildren: DEFAULT_MAX_CHILDREN,
   maxTotalAgents: DEFAULT_MAX_TOTAL_AGENTS,
+  contextBudgetTotal: DEFAULT_CONTEXT_BUDGET_TOTAL,
+  contextBudgetReserve: DEFAULT_CONTEXT_BUDGET_RESERVE,
+  serverContextSlots: DEFAULT_SERVER_CONTEXT_SLOTS,
+  defaultChildContextBudget: DEFAULT_CHILD_CONTEXT_BUDGET,
   timeoutMs: DEFAULT_TIMEOUT_MS,
   serial: false,
   childExtensions: [],
@@ -191,6 +213,18 @@ export function normalizeConfigPatch(raw: unknown): OrchestratorConfigPatch {
   const maxTotalAgents = clampInt(obj.maxTotalAgents, 1, MAX_ALLOWED_TOTAL_AGENTS);
   if (maxTotalAgents !== undefined) patch.maxTotalAgents = maxTotalAgents;
 
+  const contextBudgetTotal = clampInt(obj.contextBudgetTotal, 0, MAX_ALLOWED_CONTEXT_TOKENS);
+  if (contextBudgetTotal !== undefined) patch.contextBudgetTotal = contextBudgetTotal;
+
+  const contextBudgetReserve = clampInt(obj.contextBudgetReserve, 0, MAX_ALLOWED_CONTEXT_TOKENS);
+  if (contextBudgetReserve !== undefined) patch.contextBudgetReserve = contextBudgetReserve;
+
+  const serverContextSlots = clampInt(obj.serverContextSlots, 1, MAX_ALLOWED_SERVER_SLOTS);
+  if (serverContextSlots !== undefined) patch.serverContextSlots = serverContextSlots;
+
+  const defaultChildContextBudget = clampInt(obj.defaultChildContextBudget, 0, MAX_ALLOWED_CONTEXT_TOKENS);
+  if (defaultChildContextBudget !== undefined) patch.defaultChildContextBudget = defaultChildContextBudget;
+
   const timeoutMs = clampInt(obj.timeoutMs, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (timeoutMs !== undefined) patch.timeoutMs = timeoutMs;
 
@@ -239,6 +273,18 @@ export function envConfigPatch(env: Record<string, string | undefined>): Orchest
 
   const maxTotalAgents = parseIntEnv(env[ENV_MAX_TOTAL_AGENTS], 1, MAX_ALLOWED_TOTAL_AGENTS);
   if (maxTotalAgents !== undefined) patch.maxTotalAgents = maxTotalAgents;
+
+  const contextBudgetTotal = parseIntEnv(env[ENV_CONTEXT_BUDGET_TOTAL], 0, MAX_ALLOWED_CONTEXT_TOKENS);
+  if (contextBudgetTotal !== undefined) patch.contextBudgetTotal = contextBudgetTotal;
+
+  const contextBudgetReserve = parseIntEnv(env[ENV_CONTEXT_BUDGET_RESERVE], 0, MAX_ALLOWED_CONTEXT_TOKENS);
+  if (contextBudgetReserve !== undefined) patch.contextBudgetReserve = contextBudgetReserve;
+
+  const serverContextSlots = parseIntEnv(env[ENV_SERVER_CONTEXT_SLOTS], 1, MAX_ALLOWED_SERVER_SLOTS);
+  if (serverContextSlots !== undefined) patch.serverContextSlots = serverContextSlots;
+
+  const defaultChildContextBudget = parseIntEnv(env[ENV_DEFAULT_CHILD_CONTEXT_BUDGET], 0, MAX_ALLOWED_CONTEXT_TOKENS);
+  if (defaultChildContextBudget !== undefined) patch.defaultChildContextBudget = defaultChildContextBudget;
 
   const timeoutMs = parseIntEnv(env[ENV_TIMEOUT_MS], MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (timeoutMs !== undefined) patch.timeoutMs = timeoutMs;
@@ -289,6 +335,10 @@ export function mergeOrchestratorConfig(
     if (patch.maxConcurrency !== undefined) out.maxConcurrency = patch.maxConcurrency;
     if (patch.maxChildren !== undefined) out.maxChildren = patch.maxChildren;
     if (patch.maxTotalAgents !== undefined) out.maxTotalAgents = patch.maxTotalAgents;
+    if (patch.contextBudgetTotal !== undefined) out.contextBudgetTotal = patch.contextBudgetTotal;
+    if (patch.contextBudgetReserve !== undefined) out.contextBudgetReserve = patch.contextBudgetReserve;
+    if (patch.serverContextSlots !== undefined) out.serverContextSlots = patch.serverContextSlots;
+    if (patch.defaultChildContextBudget !== undefined) out.defaultChildContextBudget = patch.defaultChildContextBudget;
     if (patch.timeoutMs !== undefined) out.timeoutMs = patch.timeoutMs;
     if (patch.serial !== undefined) out.serial = patch.serial;
     if (patch.healthUrl === null) {
@@ -307,6 +357,20 @@ export function mergeOrchestratorConfig(
   if (out.serial) out.maxConcurrency = 1;
 
   return out;
+}
+
+/** Effective concurrency limit, capped by server context slots when context budgeting is enabled. */
+export function effectiveMaxConcurrency(config: OrchestratorConfig): number {
+  if (config.contextBudgetTotal > 0) {
+    return Math.min(config.maxConcurrency, config.serverContextSlots);
+  }
+  return config.maxConcurrency;
+}
+
+/** Context tokens available to children after reserving the orchestrator's share. */
+export function childContextPool(config: OrchestratorConfig): number {
+  if (config.contextBudgetTotal <= 0) return 0;
+  return Math.max(0, config.contextBudgetTotal - config.contextBudgetReserve);
 }
 
 /** Current nesting depth (`0` for the top-level interactive/headless Pi). */
