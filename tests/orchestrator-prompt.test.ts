@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCS_DISABLED_PLACEHOLDER,
+  buildAnswerSubagentGuidelines,
   buildChildPrompt,
   buildOrchestratorSystemPromptSection,
+  buildSpawnSubagentGuidelines,
   buildWorkerSystemPromptSection,
   formatChildResult,
   formatManagerEvent,
@@ -41,6 +43,28 @@ describe("system prompt sections", () => {
     expect(serial).toContain("Serial mode is enabled");
     expect(serial).toContain("at most one subagent active");
     expect(serial).toContain("spawn_subagent and answer_subagent block");
+
+    const limited = buildOrchestratorSystemPromptSection({
+      serial: false,
+      maxConcurrency: 2,
+      maxTotalAgents: 16,
+    });
+    expect(limited).toContain("at most 2 active subagents at once");
+    expect(limited).toContain("total budget of 16 spawned subagents");
+  });
+
+  it("builds role-specific spawn and answer guidelines", () => {
+    expect(buildSpawnSubagentGuidelines("orchestrator").join(" ")).toContain(
+      "do not do the work yourself",
+    );
+    expect(buildSpawnSubagentGuidelines("worker").join(" ")).toContain(
+      "do small work directly",
+    );
+    expect(buildSpawnSubagentGuidelines("worker").join(" ")).not.toContain(
+      "do not do the work yourself",
+    );
+    expect(buildAnswerSubagentGuidelines("orchestrator").join(" ")).toContain("ask_user");
+    expect(buildAnswerSubagentGuidelines("worker").join(" ")).toContain("ask_parent");
   });
 
   it("describes worker delegation and leaf behavior", () => {
@@ -113,6 +137,19 @@ describe("formatting", () => {
     expect(text).toContain("status=completed");
     expect(text).toContain("Touched files: src/a.ts");
     expect(text).toContain("[truncated]");
+  });
+
+  it("adds a fallback when a completed child has no final text", () => {
+    const text = formatChildResult({
+      childId: "s3",
+      depth: 1,
+      status: "completed",
+      exitCode: 0,
+      elapsedMs: 1000,
+      snap: snapshot({ finalText: "", lastTool: "bash: npm test" }),
+    });
+    expect(text).toContain("Subagent completed without a final text summary.");
+    expect(text).toContain("Last activity: bash: npm test");
   });
 
   it("includes delegation subtrees in child results", () => {

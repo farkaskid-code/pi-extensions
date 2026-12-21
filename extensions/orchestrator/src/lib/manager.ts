@@ -11,7 +11,7 @@ import {
   type ThinkingLevel,
 } from "./config.ts";
 import type { WorkerSnapshot } from "./events.ts";
-import { HEALTH_TIMEOUT_MS } from "./limits.ts";
+import { HEALTH_TIMEOUT_MS, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS } from "./limits.ts";
 import type {
   ChildEvent,
   ChildQuestion,
@@ -43,6 +43,8 @@ export interface ManagerOptions {
   idPrefix?: string;
   /** Optional shared total-agent budget reservation. */
   reserveBudget?: () => Promise<boolean>;
+  /** Optional refund when a reserved spawn fails before the child starts. */
+  releaseBudget?: () => Promise<void>;
   /** Test seam: override child construction. */
   createChild?: (options: ChildAgentOptions) => ChildHandle;
 }
@@ -59,6 +61,7 @@ export interface SpawnRequest {
   maxDepth?: number;
   model?: string;
   thinking?: ThinkingLevel;
+  timeoutMs?: number;
   activeModel?: { provider?: string; id?: string };
   parentThinking?: ThinkingLevel;
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
@@ -91,10 +94,12 @@ export class SubagentManager {
   private readonly idPrefix: string;
   private readonly children = new Map<string, ChildHandle>();
   private readonly allSummaries = new Map<string, ChildSummary>();
+  private readonly results = new Map<string, ChildResult>();
   private readonly queues = new Map<string, ChildEvent[]>();
   private readonly waiters = new Set<() => void>();
   private counter = 0;
   private spawnedCount = 0;
+  private spawnQueue: Promise<void> = Promise.resolve();
 
   constructor(options: ManagerOptions) {
     this.options = options;
@@ -103,6 +108,20 @@ export class SubagentManager {
   }
 
   async spawn(request: SpawnRequest): Promise<SpawnResult> {
+    const previous = this.spawnQueue;
+    let release!: () => void;
+    this.spawnQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await this.spawnUnlocked(request);
+    } finally {
+      release();
+    }
+  }
+
+  private async spawnUnlocked(request: SpawnRequest): Promise<SpawnResult> {
     const task = request.task.trim();
     if (!task) throw new Error("A non-empty `task` description is required.");
     if (!Number.isInteger(request.depth) || request.depth < 1) {
@@ -135,8 +154,9 @@ export class SubagentManager {
         );
       }
     } else if (active.length >= config.maxConcurrency) {
+      const activeIds = active.map((child) => child.childId).join(", ");
       throw new Error(
-        `Concurrency limit reached (${config.maxConcurrency} active subagents). Wait for one to finish before spawning another.`,
+        `Concurrency limit reached (${config.maxConcurrency} active: ${activeIds}). Wait for one to finish before spawning another.`,
       );
     }
 
@@ -150,68 +170,83 @@ export class SubagentManager {
       await checkHealth(config.healthUrl);
     }
 
+    let budgetReserved = false;
     if (this.options.reserveBudget) {
       const granted = await this.options.reserveBudget();
       if (!granted) {
         throw new Error("Total agent budget exhausted; cannot spawn another subagent.");
       }
+      budgetReserved = true;
     }
 
-    const model = resolveModelForDepth(
-      config,
-      request.depth,
-      request.model,
-      request.activeModel,
-    );
-    const thinking = resolveThinkingForDepth(
-      config,
-      request.depth,
-      request.thinking,
-      request.parentThinking,
-    );
-
-    const baseId = `s${++this.counter}`;
-    const childId = this.idPrefix ? `${this.idPrefix}.${baseId.slice(1)}` : baseId;
-    const child = this.createChild({
-      childId,
-      title: request.title,
-      depth: request.depth,
-      maxDepth: effectiveMaxDepth,
-      serial,
-      task,
-      context: request.context,
-      files: request.files,
-      verify: request.verify,
-      model,
-      thinking,
-      cwd: this.options.cwd,
-      projectTrusted: this.options.projectTrusted,
-      timeoutMs: config.timeoutMs,
-      extensionPath: this.options.extensionPath,
-      childExtensions: config.childExtensions,
-      debugDir: config.debugDir,
-      onEvent: (event) => this.enqueue(event),
-      onProgress: request.onProgress,
-    });
-
-    this.children.set(childId, child);
-    this.allSummaries.set(childId, child.getSummary());
-    this.spawnedCount++;
+    let childStarted = false;
     try {
-      await child.start();
+      const model = resolveModelForDepth(
+        config,
+        request.depth,
+        request.model,
+        request.activeModel,
+      );
+      const thinking = resolveThinkingForDepth(
+        config,
+        request.depth,
+        request.thinking,
+        request.parentThinking,
+      );
+      const timeoutMs =
+        request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs)
+          ? Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, Math.trunc(request.timeoutMs)))
+          : config.timeoutMs;
+
+      const baseId = `s${++this.counter}`;
+      const childId = this.idPrefix ? `${this.idPrefix}.${baseId.slice(1)}` : baseId;
+      const child = this.createChild({
+        childId,
+        title: request.title,
+        depth: request.depth,
+        maxDepth: effectiveMaxDepth,
+        serial,
+        task,
+        context: request.context,
+        files: request.files,
+        verify: request.verify,
+        model,
+        thinking,
+        cwd: this.options.cwd,
+        projectTrusted: this.options.projectTrusted,
+        timeoutMs,
+        extensionPath: this.options.extensionPath,
+        childExtensions: config.childExtensions,
+        debugDir: config.debugDir,
+        onEvent: (event) => this.enqueue(event),
+        onProgress: request.onProgress,
+      });
+
+      this.children.set(childId, child);
+      this.allSummaries.set(childId, child.getSummary());
+      this.spawnedCount++;
+      try {
+        await child.start();
+        childStarted = true;
+      } catch (err) {
+        this.children.delete(childId);
+        this.queues.delete(childId);
+        this.allSummaries.delete(childId);
+        this.spawnedCount = Math.max(0, this.spawnedCount - 1);
+        throw err;
+      }
+
+      if (serial) {
+        const event = await this.waitForEvent({ childId });
+        return { childId, event };
+      }
+      return { childId };
     } catch (err) {
-      this.children.delete(childId);
-      this.queues.delete(childId);
-      this.allSummaries.delete(childId);
-      this.spawnedCount = Math.max(0, this.spawnedCount - 1);
+      if (budgetReserved && !childStarted && this.options.releaseBudget) {
+        await this.options.releaseBudget().catch(() => {});
+      }
       throw err;
     }
-
-    if (serial) {
-      const event = await this.waitForEvent({ childId });
-      return { childId, event };
-    }
-    return { childId };
   }
 
   async answer(
@@ -237,6 +272,8 @@ export class SubagentManager {
   async waitForEvent(opts: { childId?: string; timeoutMs?: number } = {}): Promise<ManagerEvent> {
     const { childId } = opts;
     if (childId && !this.children.has(childId)) {
+      const cached = this.results.get(childId);
+      if (cached) return this.terminalEvent(cached);
       throw new Error(`Unknown subagent: ${childId}`);
     }
 
@@ -252,15 +289,20 @@ export class SubagentManager {
 
       if (childId) {
         const child = this.children.get(childId);
-        if (!child) throw new Error(`Unknown subagent: ${childId}`);
+        if (!child) {
+          const cached = this.results.get(childId);
+          if (cached) return this.terminalEvent(cached);
+          throw new Error(`Unknown subagent: ${childId}`);
+        }
         if (child.getStatus() === "waiting_for_answer") {
           return { type: "needs_answer", children: [child.getSummary()] };
         }
       } else {
         const active = this.list();
         if (active.length === 0) return { type: "idle" };
-        if (active.every((child) => child.status === "waiting_for_answer")) {
-          return { type: "needs_answer", children: active };
+        const waiting = active.filter((child) => child.status === "waiting_for_answer");
+        if (waiting.length > 0) {
+          return { type: "needs_answer", children: waiting };
         }
       }
 
@@ -281,7 +323,7 @@ export class SubagentManager {
     return [...this.allSummaries.values()];
   }
 
-  async cancel(childId: string): Promise<ChildResult> {
+  async cancel(childId: string, reason?: string): Promise<ChildResult> {
     const child = this.children.get(childId);
     if (!child) {
       const summary = this.allSummaries.get(childId);
@@ -290,7 +332,8 @@ export class SubagentManager {
       }
       throw new Error(`Unknown subagent: ${childId}`);
     }
-    const result = await child.cancel("Cancelled by parent");
+    const result = await child.cancel(reason?.trim() || "Cancelled by parent");
+    this.results.set(childId, result);
     this.allSummaries.set(childId, child.getSummary());
     this.children.delete(childId);
     this.queues.delete(childId);
@@ -304,6 +347,7 @@ export class SubagentManager {
     this.notify();
     await Promise.allSettled(children.map((child) => child.dispose()));
     this.queues.clear();
+    this.results.clear();
   }
 
   private enqueue(event: ChildEvent): void {
@@ -333,6 +377,7 @@ export class SubagentManager {
       const event = queue.shift()!;
       if (queue.length === 0) this.queues.delete(childId);
       if (event.type !== "question") {
+        this.results.set(childId, event.result);
         this.children.delete(childId);
         this.queues.delete(childId);
       }
@@ -345,12 +390,33 @@ export class SubagentManager {
       const event = queue.shift()!;
       if (queue.length === 0) this.queues.delete(id);
       if (event.type !== "question") {
+        this.results.set(id, event.result);
         this.children.delete(id);
         this.queues.delete(id);
       }
       return event;
     }
     return undefined;
+  }
+
+  private terminalEvent(result: ChildResult): ManagerEvent {
+    const base = {
+      childId: result.childId,
+      ...(result.title ? { title: result.title } : {}),
+      depth: result.depth,
+      result,
+    };
+    switch (result.status) {
+      case "completed":
+        return { type: "completed", ...base };
+      case "timeout":
+        return { type: "timeout", ...base };
+      case "cancelled":
+        return { type: "cancelled", ...base };
+      case "failed":
+      default:
+        return { type: "failed", ...base };
+    }
   }
 
   private notify(): void {

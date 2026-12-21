@@ -9,7 +9,7 @@ export const DEFAULT_MAX_DEPTH = 3;
 export const DEFAULT_MAX_CONCURRENCY = 2;
 export const DEFAULT_MAX_CHILDREN = 8;
 export const DEFAULT_MAX_TOTAL_AGENTS = 16;
-export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+export const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 export const MIN_TIMEOUT_MS = 10_000;
 export const MAX_TIMEOUT_MS = 30 * 60 * 1000;

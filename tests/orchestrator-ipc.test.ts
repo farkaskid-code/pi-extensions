@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   JsonLineDecoder,
   askParent,
+  releaseBudget,
   reserveBudget,
   sendParentSummary,
   serializeJsonLine,
@@ -164,6 +165,10 @@ describe("agent budget IPC", () => {
       expect(
         await reserveBudget({ address: server.address, token: "secret" }),
       ).toBe(false);
+      server.release();
+      expect(server.remaining()).toBe(1);
+      await releaseBudget({ address: server.address, token: "secret" });
+      expect(server.remaining()).toBe(2);
     } finally {
       await server.close();
     }

@@ -51,6 +51,25 @@ describe("orchestrator WorkerEventStream", () => {
     expect(snap.errorMessage).toBeUndefined();
   });
 
+  it("clears a transient assistant error after a later successful message", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      `${JSON.stringify({
+        type: "message_end",
+        message: { role: "assistant", errorMessage: "Connection refused", content: [] },
+      })}\n`,
+    );
+    expect(stream.snapshot().errorMessage).toBe("Connection refused");
+    stream.feed(
+      `${JSON.stringify({
+        type: "message_end",
+        message: { role: "assistant", content: [{ type: "text", text: "Recovered." }] },
+      })}\n`,
+    );
+    expect(stream.snapshot().errorMessage).toBeUndefined();
+    expect(stream.snapshot().finalText).toBe("Recovered.");
+  });
+
   it("captures assistant errorMessage and top-level error events", () => {
     const stream = new WorkerEventStream();
     stream.feed(

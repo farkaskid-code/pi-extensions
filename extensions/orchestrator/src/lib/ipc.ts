@@ -317,6 +317,7 @@ export interface BudgetServer {
   readonly maxAgents: number;
   remaining(): number;
   reserve(): boolean;
+  release(): void;
   close(): Promise<void>;
 }
 
@@ -353,6 +354,9 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
             remaining,
           }),
         );
+      } else if (raw.type === "release") {
+        remaining = Math.min(maxAgents, remaining + 1);
+        socket.write(serializeJsonLine({ type: "released", id: raw.id }));
       }
     };
 
@@ -386,6 +390,9 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
       if (remaining <= 0) return false;
       remaining--;
       return true;
+    },
+    release: () => {
+      remaining = Math.min(maxAgents, remaining + 1);
     },
     async close(): Promise<void> {
       for (const socket of connections) socket.destroy();
@@ -431,6 +438,46 @@ export function reserveBudget(options: ReserveBudgetOptions): Promise<boolean> {
         if (raw.type === "reserved" && raw.id === id) {
           finish(undefined, raw.granted === true);
         }
+      }
+    });
+    socket.on("error", (error) => finish(error));
+    socket.on("close", () => finish(new Error("Budget server connection closed")));
+  });
+}
+
+export interface ReleaseBudgetOptions {
+  address: string;
+  token: string;
+}
+
+/** Child-side refund for a reserved permit that failed before the child started. */
+export function releaseBudget(options: ReleaseBudgetOptions): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const parsed = parseAddress(options.address);
+    if (!parsed) {
+      reject(new Error(`Invalid orchestrator budget address: ${options.address}`));
+      return;
+    }
+    const id = `r_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const socket = createConnection({ host: parsed.host, port: parsed.port });
+    const decoder = new JsonLineDecoder();
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      socket.write(serializeJsonLine({ type: "hello", token: options.token }));
+      socket.write(serializeJsonLine({ type: "release", id }));
+    });
+    socket.on("data", (chunk: string) => {
+      for (const raw of decoder.push(chunk)) {
+        if (!isRecord(raw)) continue;
+        if (raw.type === "released" && raw.id === id) finish();
       }
     });
     socket.on("error", (error) => finish(error));

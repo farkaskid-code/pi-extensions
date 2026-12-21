@@ -204,6 +204,7 @@ export class ChildAgent {
       [ENV_TOKEN]: token,
     };
     if (this.options.title) childEnv[ENV_TITLE] = this.options.title;
+    else delete childEnv[ENV_TITLE];
     delete childEnv.PI_SESSION_FILE;
     delete childEnv.PI_SESSION_ID;
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 - 2026-12-21
+
+- Retain completed child results and allow re-fetching them via `wait_subagent({ childId })`; completed children with no final text now return a clear fallback summary.
+- Serialize spawn operations to prevent concurrency/child-limit races; concurrency errors now list the active child IDs.
+- Refund reserved total-agent budget permits when child startup fails.
+- Added per-spawn `timeoutMs` override and raised the default timeout to 15 minutes.
+- Role-specific prompt guidelines for child agents; top-level prompt now includes `maxConcurrency` and `maxTotalAgents`.
+- `wait_subagent` reports pending questions even while other children are still running.
+- Clear transient assistant error state after a later successful message.
+- `cancel_subagent` now forwards its `reason` to the child.
+- Top-level `tool_call` guard now uses an allowlist of orchestration tools.
+- Prevent `PI_ORCHESTRATOR_TITLE` from leaking to grandchildren.
+
 ## 0.2.0 - 2026-12-21
 
 - Hierarchical child IDs (`s1`, `s1.1`, `s1.1.1`) for tree-wide observability.

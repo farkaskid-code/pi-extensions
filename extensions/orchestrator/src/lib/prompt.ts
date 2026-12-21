@@ -28,7 +28,11 @@ export function truncateText(text: string, maxChars: number): string {
   return `${trimmed.slice(0, maxChars).trimEnd()}\n… [truncated]`;
 }
 
-export function buildOrchestratorSystemPromptSection(opts: { serial: boolean }): string {
+export function buildOrchestratorSystemPromptSection(opts: {
+  serial: boolean;
+  maxConcurrency?: number;
+  maxTotalAgents?: number;
+}): string {
   const serialRules = opts.serial
     ? [
         "Serial mode is enabled: work depth-first and keep at most one subagent active at a time.",
@@ -37,6 +41,16 @@ export function buildOrchestratorSystemPromptSection(opts: { serial: boolean }):
     : [
         "You may run multiple subagents concurrently when tasks are independent, subject to the configured limits.",
       ];
+  if (opts.maxConcurrency !== undefined) {
+    serialRules.push(
+      `Respect the concurrency limit: at most ${opts.maxConcurrency} active subagent${opts.maxConcurrency === 1 ? "" : "s"} at once; spawn in batches.`,
+    );
+  }
+  if (opts.maxTotalAgents !== undefined) {
+    serialRules.push(
+      `The whole tree has a total budget of ${opts.maxTotalAgents} spawned subagents; do not waste it on unnecessary recon or duplicate work.`,
+    );
+  }
 
   return [
     "You are the user-facing work orchestrator. You do not read files, run commands, edit code, or perform implementation work directly.",
@@ -261,11 +275,40 @@ export function formatChildResult(outcome: ChildOutcomeFormat): string {
     lines.push("", truncateText(body, MAX_SUMMARY_CHARS));
   } else if (outcome.stderr?.trim()) {
     lines.push("", `stderr:\n${truncateText(outcome.stderr, MAX_STDERR_CHARS)}`);
-  } else if (outcome.status !== "completed") {
+  } else if (outcome.status === "completed") {
+    lines.push("", "Subagent completed without a final text summary.");
+    if (outcome.snap.lastTool) {
+      lines.push(`Last activity: ${outcome.snap.lastTool}`);
+    }
+  } else {
     lines.push("", "Subagent produced no output.");
+    if (outcome.snap.lastTool) {
+      lines.push(`Last activity: ${outcome.snap.lastTool}`);
+    }
   }
 
   return lines.join("\n");
+}
+
+export function buildSpawnSubagentGuidelines(role: "orchestrator" | "worker"): string[] {
+  if (role === "orchestrator") {
+    return [
+      "Give each subagent a self-contained brief: goal, constraints, relevant context, target files, and verification command if applicable.",
+      "Use spawn_subagent for all implementation, investigation, and verification work; do not do the work yourself.",
+      "Use allowSubagents: false or depthBudget to keep simple tasks shallow.",
+    ];
+  }
+  return [
+    "Delegate self-contained subtasks when useful; do small work directly.",
+    "Use allowSubagents: false or depthBudget to keep simple tasks shallow.",
+  ];
+}
+
+export function buildAnswerSubagentGuidelines(role: "orchestrator" | "worker"): string[] {
+  const bubble = role === "orchestrator" ? "ask_user" : "ask_parent";
+  return [
+    `Answer subagent questions yourself when you can; otherwise bubble the question up with ${bubble}, then forward the answer.`,
+  ];
 }
 
 function formatQuestion(question: ChildQuestion): string {

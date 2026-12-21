@@ -124,6 +124,9 @@ export class WorkerEventStream {
 
       if (typeof msg.errorMessage === "string" && msg.errorMessage.trim()) {
         this.errorMessage = msg.errorMessage.trim();
+      } else {
+        // A later successful assistant message clears a transient earlier error.
+        this.errorMessage = undefined;
       }
 
       const content = msg.content;

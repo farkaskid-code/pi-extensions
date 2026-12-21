@@ -23,6 +23,7 @@ class FakeChild implements ChildHandle {
   status: ChildStatus = "running";
   pending: ChildQuestion[] = [];
   delegation: ChildSummary[] | undefined;
+  lastCancelReason: string | undefined;
   private questionCounter = 0;
 
   constructor(options: ChildAgentOptions) {
@@ -31,6 +32,9 @@ class FakeChild implements ChildHandle {
   }
 
   async start(): Promise<void> {
+    if (this.options.task.includes("fail-start")) {
+      throw new Error("simulated start failure");
+    }
     if (this.options.task.includes("ask-on-start")) {
       setTimeout(() => this.ask("What should I do?"), 0);
     }
@@ -46,7 +50,8 @@ class FakeChild implements ChildHandle {
     return true;
   }
 
-  async cancel(_reason?: string): Promise<ChildResult> {
+  async cancel(reason?: string): Promise<ChildResult> {
+    this.lastCancelReason = reason;
     this.status = "cancelled";
     return this.result("cancelled", "cancelled");
   }
@@ -290,6 +295,70 @@ describe("SubagentManager", () => {
     expect(children[0].options.thinking).toBe("low");
     expect(children[0].options.childExtensions).toEqual(["/tmp/guard.ts"]);
     expect(children[0].options.debugDir).toBe("/tmp/orch-debug");
+  });
+
+  it("re-fetches a completed child result by childId", async () => {
+    const { manager, children } = makeManager();
+    await manager.spawn({ task: "work", depth: 1 });
+    children[0].complete("done");
+    const first = await manager.waitForEvent();
+    expect(first.type).toBe("completed");
+    const cached = await manager.waitForEvent({ childId: "s1" });
+    expect(cached.type).toBe("completed");
+    if (cached.type === "completed") {
+      expect(cached.result.text).toBe("done");
+    }
+  });
+
+  it("reports a pending question even while another child is still running", async () => {
+    const { manager, children } = makeManager({ maxConcurrency: 2 });
+    await manager.spawn({ task: "one", depth: 1 });
+    await manager.spawn({ task: "two", depth: 1 });
+    children[0].ask("Need input");
+    const question = await manager.waitForEvent();
+    expect(question.type).toBe("question");
+    const needs = await manager.waitForEvent();
+    expect(needs.type).toBe("needs_answer");
+    if (needs.type === "needs_answer") {
+      expect(needs.children.map((c) => c.childId)).toEqual(["s1"]);
+    }
+  });
+
+  it("passes the cancellation reason to the child", async () => {
+    const { manager, children } = makeManager();
+    await manager.spawn({ task: "work", depth: 1 });
+    await manager.cancel("s1", "no longer needed");
+    expect(children[0].lastCancelReason).toBe("no longer needed");
+  });
+
+  it("refunds a reserved budget permit when child startup fails", async () => {
+    let released = 0;
+    const { manager } = makeManager({}, false, {
+      reserveBudget: async () => true,
+      releaseBudget: async () => {
+        released++;
+      },
+    });
+    await expect(manager.spawn({ task: "fail-start", depth: 1 })).rejects.toThrow(
+      /simulated start failure/,
+    );
+    expect(released).toBe(1);
+  });
+
+  it("serializes concurrent spawn calls so limits are not raced", async () => {
+    const { manager } = makeManager({ maxConcurrency: 1 });
+    const results = await Promise.allSettled([
+      manager.spawn({ task: "one", depth: 1 }),
+      manager.spawn({ task: "two", depth: 1 }),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+  });
+
+  it("honors a per-spawn timeout override", async () => {
+    const { manager, children } = makeManager({ timeoutMs: 10_000 });
+    await manager.spawn({ task: "work", depth: 1, timeoutMs: 12345 });
+    expect(children[0].options.timeoutMs).toBe(12345);
   });
 
   it("keeps completed children and delegation subtrees in listAll", async () => {

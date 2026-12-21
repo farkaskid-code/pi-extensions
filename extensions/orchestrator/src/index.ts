@@ -40,6 +40,7 @@ import {
 import { clearConfigCache, loadOrchestratorConfig } from "./lib/config-io.ts";
 import {
   askParent,
+  releaseBudget,
   reserveBudget,
   sendParentSummary,
   startBudgetServer,
@@ -58,7 +59,9 @@ import {
 import { SubagentManager } from "./lib/manager.ts";
 import {
   DOCS_DISABLED_PLACEHOLDER,
+  buildAnswerSubagentGuidelines,
   buildOrchestratorSystemPromptSection,
+  buildSpawnSubagentGuidelines,
   buildWorkerSystemPromptSection,
   clipAnswer,
   formatManagerEvent,
@@ -148,6 +151,12 @@ const SpawnSubagentParams = Type.Object({
     Type.Number({
       description:
         "Optional number of additional delegation levels allowed below this child.",
+    }),
+  ),
+  timeoutMs: Type.Optional(
+    Type.Number({
+      description:
+        "Optional execution timeout for this child in milliseconds (clamped to the configured bounds).",
     }),
   ),
 });
@@ -286,6 +295,17 @@ export default function (pi: ExtensionAPI) {
                 })
             : undefined
           : async () => (budgetServer ? budgetServer.reserve() : true),
+        releaseBudget: isChild
+          ? childBudgetAddress && childBudgetToken
+            ? () =>
+                releaseBudget({
+                  address: childBudgetAddress,
+                  token: childBudgetToken,
+                })
+            : undefined
+          : async () => {
+              budgetServer?.release();
+            },
         getConfig: () => loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted()),
         isSerial: () => {
           if (isChild) return parseSerialEnv(process.env) ? true : undefined;
@@ -369,18 +389,17 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.notify("orchestrator: disabled. Previous tools restored.", "info");
   }
 
-  function registerOrchestrationTools(defaultActive: boolean): void {
+  function registerOrchestrationTools(
+    defaultActive: boolean,
+    role: "orchestrator" | "worker",
+  ): void {
     pi.registerTool({
       name: "spawn_subagent",
       label: "Spawn Subagent",
       description:
         "Start a headless subagent with a self-contained brief. Returns a childId immediately, or in serial mode blocks until the child asks a question or finishes.",
       promptSnippet: "Spawn a subagent to perform a delegated task",
-      promptGuidelines: [
-        "Give each subagent a self-contained brief: goal, constraints, relevant context, target files, and verification command if applicable.",
-        "Use spawn_subagent for all implementation, investigation, and verification work; do not do the work yourself.",
-        "Use allowSubagents: false or depthBudget to keep simple tasks shallow.",
-      ],
+      promptGuidelines: buildSpawnSubagentGuidelines(role),
       parameters: SpawnSubagentParams,
       defaultActive,
       executionMode: "sequential",
@@ -442,6 +461,7 @@ export default function (pi: ExtensionAPI) {
             maxDepth: requestedMaxDepth,
             model: params.model,
             thinking: isThinkingLevel(params.thinking) ? params.thinking : undefined,
+            timeoutMs: params.timeoutMs,
             activeModel: ctx.model,
             parentThinking: ctx.thinkingLevel,
             onProgress,
@@ -519,9 +539,7 @@ export default function (pi: ExtensionAPI) {
       description:
         "Send an answer to a subagent that is waiting on a question. In serial mode this blocks until the child asks another question or finishes.",
       promptSnippet: "Answer a subagent's pending question",
-      promptGuidelines: [
-        "Answer subagent questions yourself when you can; otherwise bubble the question up with ask_user (top-level) or ask_parent (subagent), then forward the answer.",
-      ],
+      promptGuidelines: buildAnswerSubagentGuidelines(role),
       parameters: AnswerSubagentParams,
       defaultActive,
       executionMode: "sequential",
@@ -592,7 +610,7 @@ export default function (pi: ExtensionAPI) {
       executionMode: "sequential",
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
-          const result = await getManager(ctx).cancel(params.childId);
+          const result = await getManager(ctx).cancel(params.childId, params.reason);
           return textResult(result.text, {
             childId: params.childId,
             status: result.status,
@@ -672,7 +690,7 @@ export default function (pi: ExtensionAPI) {
       },
     });
 
-    registerOrchestrationTools(false);
+    registerOrchestrationTools(false, "orchestrator");
 
     pi.registerTool({
       name: "ask_user",
@@ -731,7 +749,7 @@ export default function (pi: ExtensionAPI) {
     });
   } else {
     if (depth < envMaxDepth) {
-      registerOrchestrationTools(true);
+      registerOrchestrationTools(true, "worker");
     }
 
     pi.registerTool({
@@ -849,12 +867,17 @@ export default function (pi: ExtensionAPI) {
     }
     if (modeEnabled) {
       event.systemPromptOptions.sections.orchestrator =
-        buildOrchestratorSystemPromptSection({ serial: effectiveSerial(config) });
+        buildOrchestratorSystemPromptSection({
+          serial: effectiveSerial(config),
+          maxConcurrency: config.maxConcurrency,
+          maxTotalAgents: config.maxTotalAgents,
+        });
     }
   });
 
   pi.on("tool_call", (event) => {
     if (isChild || !modeEnabled) return undefined;
+    if (ORCHESTRATOR_TOOL_NAMES.includes(event.toolName)) return undefined;
     if (WORK_TOOL_NAMES.has(event.toolName)) {
       return {
         block: true,
@@ -862,6 +885,9 @@ export default function (pi: ExtensionAPI) {
           "Orchestrator mode: do not perform work directly. Delegate it to a subagent with spawn_subagent.",
       };
     }
-    return undefined;
+    return {
+      block: true,
+      reason: `Orchestrator mode: tool "${event.toolName}" is disabled. Use only orchestration tools and delegate work to subagents.`,
+    };
   });
 }
