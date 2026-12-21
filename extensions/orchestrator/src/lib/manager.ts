@@ -83,6 +83,38 @@ export interface AnswerResult {
   event?: ManagerEvent;
 }
 
+function raceWithAbort(promise: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new Error("Spawn aborted."));
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Spawn aborted."));
+    };
+    const onDone = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    promise.then(onDone, (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    });
+  });
+}
+
 async function checkHealth(url: string): Promise<void> {
   const timeoutSignal = AbortSignal.timeout(HEALTH_TIMEOUT_MS);
   try {
@@ -115,12 +147,19 @@ export class SubagentManager {
   }
 
   async spawn(request: SpawnRequest): Promise<SpawnResult> {
+    if (request.signal?.aborted) throw new Error("Spawn aborted.");
     const previous = this.spawnQueue;
     let release!: () => void;
     this.spawnQueue = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await previous;
+    try {
+      await raceWithAbort(previous, request.signal);
+    } catch (err) {
+      // Keep the queue serialized: our slot resolves only after the previous spawn.
+      void previous.then(() => release());
+      throw err;
+    }
     try {
       return await this.spawnUnlocked(request);
     } finally {
@@ -514,6 +553,10 @@ export class SubagentManager {
       };
       this.waiters.add(done);
       signal?.addEventListener("abort", done, { once: true });
+      if (signal?.aborted) {
+        done();
+        return;
+      }
       if (timeoutMs !== undefined) {
         timer = setTimeout(done, timeoutMs);
       }

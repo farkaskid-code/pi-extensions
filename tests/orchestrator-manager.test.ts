@@ -38,7 +38,9 @@ class FakeChild implements ChildHandle {
     if (this.options.task.includes("fail-start")) {
       throw new Error("simulated start failure");
     }
-    if (this.options.task.includes("slow-start")) {
+    if (this.options.task.includes("very-slow-start")) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } else if (this.options.task.includes("slow-start")) {
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     if (this.options.task.includes("ask-on-start")) {
@@ -405,6 +407,22 @@ describe("SubagentManager", () => {
     const wait = manager.waitForEvent({ signal: controller.signal });
     setTimeout(() => controller.abort(), 10);
     await expect(wait).rejects.toThrow(/Wait aborted/);
+  });
+
+  it("aborts a spawn queued behind another spawn", async () => {
+    const { manager } = makeManager({ maxConcurrency: 2 });
+    const first = manager.spawn({ task: "very-slow-start", depth: 1 });
+    const controller = new AbortController();
+    const second = manager.spawn({
+      task: "work",
+      depth: 1,
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 5);
+    const started = Date.now();
+    await expect(second).rejects.toThrow(/Spawn aborted/);
+    expect(Date.now() - started).toBeLessThan(80);
+    await first;
   });
 
   it("aborts a serial spawn and cancels the started child", async () => {

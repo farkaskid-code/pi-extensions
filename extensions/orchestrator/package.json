@@ -1,6 +1,6 @@
 {
   "name": "pi-orchestrator",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Work orchestrator mode: user-facing orchestrator delegates work to a dynamic tree of headless Pi subagents with hierarchical question bubbling.",
   "keywords": ["pi-package"],

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 - 2026-12-21
+
+- Cancel/timeout/shutdown now also terminates active detached descendants reported by child delegation summaries.
+- Fixed `ChildAgent.start()` races with cancel/dispose; startup now awaits the process `spawn` event and rejects on spawn failure so budget permits are refunded.
+- Budget server now generates lease IDs server-side; duplicate client IDs cannot grant multiple permits.
+- Hardened IPC: capped JSONL line buffers, added auth timeouts and connection limits, and switched token checks to constant-time comparison.
+- `maxDepth` and `depthBudget` now combine using the tightest cap instead of `depthBudget` overriding `maxDepth`.
+- Fixed queued-spawn abort races and abort-listener races in wait/ask paths.
+- Closed the question server if child startup fails after server creation.
+- Added `vitest.config.ts` so `npm run test` runs only `tests/**/*.test.ts` instead of `bench/` fixtures.
+- Added tests for descendant cleanup, start/cancel race, spawn-failure budget refund, queued-spawn abort, and IPC buffer caps.
+
 ## 0.4.0 - 2026-12-21
 
 - Scoped child progress callbacks to active serial waits and guarded progress updates so stale `onUpdate` calls cannot outlive tool calls.

@@ -6,7 +6,13 @@
  * question, and waits for an answer or cancellation.
  */
 
+import { timingSafeEqual } from "node:crypto";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
+import {
+  IPC_AUTH_TIMEOUT_MS,
+  MAX_IPC_CONNECTIONS,
+  MAX_IPC_LINE_CHARS,
+} from "./limits.ts";
 import type { ChildSummary } from "./types.ts";
 
 export interface QuestionPayload {
@@ -41,8 +47,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Incremental strict JSONL decoder; malformed lines are skipped. */
+function tokensEqual(actual: unknown, expected: string): boolean {
+  if (typeof actual !== "string") return false;
+  const a = Buffer.from(actual);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 export class JsonLineDecoder {
   private buffer = "";
+
+  constructor(private readonly maxBufferChars = MAX_IPC_LINE_CHARS) {}
 
   push(chunk: string): unknown[] {
     if (!chunk) return [];
@@ -53,12 +69,15 @@ export class JsonLineDecoder {
       if (nl === -1) break;
       const line = this.buffer.slice(0, nl).replace(/\r$/, "").trim();
       this.buffer = this.buffer.slice(nl + 1);
-      if (!line) continue;
+      if (!line || line.length > this.maxBufferChars) continue;
       try {
         out.push(JSON.parse(line));
       } catch {
         // Ignore malformed IPC lines.
       }
+    }
+    if (this.buffer.length > this.maxBufferChars) {
+      this.buffer = "";
     }
     return out;
   }
@@ -82,17 +101,26 @@ export async function startQuestionServer(
   const pendingSockets = new Map<string, Socket>();
 
   const server: Server = createServer((socket) => {
+    if (connections.size >= MAX_IPC_CONNECTIONS) {
+      socket.destroy();
+      return;
+    }
     connections.add(socket);
     socket.setEncoding("utf8");
     let authenticated = false;
     const decoder = new JsonLineDecoder();
+    const authTimer = setTimeout(() => {
+      if (!authenticated) socket.destroy();
+    }, IPC_AUTH_TIMEOUT_MS);
+    authTimer.unref?.();
 
     const handleMessage = (raw: unknown) => {
       if (!isRecord(raw)) return;
 
       if (!authenticated) {
-        if (raw.type === "hello" && raw.token === options.token) {
+        if (raw.type === "hello" && tokensEqual(raw.token, options.token)) {
           authenticated = true;
+          clearTimeout(authTimer);
           options.onConnect?.();
         } else {
           socket.destroy();
@@ -136,6 +164,7 @@ export async function startQuestionServer(
       // Socket errors are surfaced through close/exit handling.
     });
     socket.on("close", () => {
+      clearTimeout(authTimer);
       connections.delete(socket);
       for (const [id, pendingSocket] of pendingSockets) {
         if (pendingSocket === socket) pendingSockets.delete(id);
@@ -240,6 +269,7 @@ export function askParent(options: AskParentOptions): Promise<string> {
       return;
     }
     options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) onAbort();
 
     socket.setEncoding("utf8");
     socket.on("connect", () => {
@@ -329,16 +359,25 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
   let leaseCounter = 0;
 
   const server: Server = createServer((socket) => {
+    if (connections.size >= MAX_IPC_CONNECTIONS) {
+      socket.destroy();
+      return;
+    }
     connections.add(socket);
     socket.setEncoding("utf8");
     let authenticated = false;
     const decoder = new JsonLineDecoder();
+    const authTimer = setTimeout(() => {
+      if (!authenticated) socket.destroy();
+    }, IPC_AUTH_TIMEOUT_MS);
+    authTimer.unref?.();
 
     const handleMessage = (raw: unknown) => {
       if (!isRecord(raw)) return;
       if (!authenticated) {
-        if (raw.type === "hello" && raw.token === options.token) {
+        if (raw.type === "hello" && tokensEqual(raw.token, options.token)) {
           authenticated = true;
+          clearTimeout(authTimer);
         } else {
           socket.destroy();
         }
@@ -346,13 +385,17 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
       }
       if (raw.type === "reserve" && typeof raw.id === "string") {
         const granted = leases.size < maxAgents;
-        if (granted) leases.add(raw.id);
+        let leaseId: string | undefined;
+        if (granted) {
+          leaseId = `lease_${++leaseCounter}_${Math.random().toString(36).slice(2)}`;
+          leases.add(leaseId);
+        }
         socket.write(
           serializeJsonLine({
             type: "reserved",
             id: raw.id,
             granted,
-            leaseId: granted ? raw.id : undefined,
+            leaseId,
             remaining: maxAgents - leases.size,
           }),
         );
@@ -367,7 +410,10 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
       for (const message of decoder.push(chunk)) handleMessage(message);
     });
     socket.on("error", () => {});
-    socket.on("close", () => connections.delete(socket));
+    socket.on("close", () => {
+      clearTimeout(authTimer);
+      connections.delete(socket);
+    });
   });
 
   await new Promise<void>((resolve, reject) => {

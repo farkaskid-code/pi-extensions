@@ -47,6 +47,7 @@ export interface ChildSummary {
   toolCalls: number;
   lastTool?: string;
   pendingQuestion?: string;
+  pid?: number;
   delegation?: ChildSummary[];
 }
 

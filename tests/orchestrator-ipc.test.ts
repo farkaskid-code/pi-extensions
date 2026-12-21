@@ -21,6 +21,13 @@ describe("JsonLineDecoder", () => {
     expect(decoder.flush()).toEqual([]);
   });
 
+  it("drops oversized partial and complete lines", () => {
+    const decoder = new JsonLineDecoder(10);
+    expect(decoder.push("x".repeat(20))).toEqual([]);
+    expect(decoder.push('{"a":1}\n')).toEqual([{ a: 1 }]);
+    expect(decoder.push('{"long":"' + "x".repeat(20) + '"}\n')).toEqual([]);
+  });
+
   it("flushes a trailing line without newline", () => {
     const decoder = new JsonLineDecoder();
     expect(decoder.push('{"a":1}')).toEqual([]);

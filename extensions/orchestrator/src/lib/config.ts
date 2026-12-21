@@ -362,15 +362,18 @@ export function resolveChildMaxDepth(opts: {
   allowSubagents?: boolean;
   depthBudget?: number;
 }): number {
-  let requested: number | undefined;
-  if (opts.allowSubagents === false) {
-    requested = opts.childDepth;
-  } else if (opts.depthBudget !== undefined && Number.isFinite(opts.depthBudget)) {
-    requested = opts.childDepth + Math.max(0, Math.trunc(opts.depthBudget));
-  } else if (opts.maxDepth !== undefined && Number.isFinite(opts.maxDepth)) {
-    requested = Math.max(0, Math.trunc(opts.maxDepth));
+  if (opts.allowSubagents === false) return opts.childDepth;
+  let requested = opts.configMaxDepth;
+  if (opts.depthBudget !== undefined && Number.isFinite(opts.depthBudget)) {
+    requested = Math.min(
+      requested,
+      opts.childDepth + Math.max(0, Math.trunc(opts.depthBudget)),
+    );
   }
-  return Math.min(opts.configMaxDepth, requested ?? opts.configMaxDepth);
+  if (opts.maxDepth !== undefined && Number.isFinite(opts.maxDepth)) {
+    requested = Math.min(requested, Math.max(0, Math.trunc(opts.maxDepth)));
+  }
+  return Math.min(opts.configMaxDepth, requested);
 }
 
 /** Resolve the thinking level for a child at `depth`. */

@@ -170,6 +170,30 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     }
   });
 
+  it("rejects and refunds budget when the child binary cannot spawn", async () => {
+    previousBin = process.env[ENV_BIN];
+    process.env[ENV_BIN] = "/nonexistent/orchestrator-pi";
+    let releasedLease: string | undefined;
+    const config = mergeOrchestratorConfig(DEFAULT_CONFIG, { timeoutMs: 10_000 });
+    const manager = new SubagentManager({
+      cwd: process.cwd(),
+      projectTrusted: false,
+      extensionPath: "/tmp/orchestrator.ts",
+      getConfig: async () => config,
+      isSerial: () => undefined,
+      reserveBudget: async () => "lease-1",
+      releaseBudget: async (leaseId) => {
+        releasedLease = leaseId;
+      },
+    });
+    try {
+      await expect(manager.spawn({ task: "work", depth: 1 })).rejects.toThrow();
+      expect(releasedLease).toBe("lease-1");
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
   it("serial spawn returns the first question and serial answer waits for completion", async () => {
     await installFakeChild();
     const manager = makeManager(true);

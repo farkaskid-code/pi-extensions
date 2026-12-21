@@ -234,6 +234,22 @@ describe("depth, serial, model, and thinking resolution", () => {
     expect(
       resolveChildMaxDepth({ childDepth: 1, configMaxDepth: 3, maxDepth: Number.NaN }),
     ).toBe(3);
+    expect(
+      resolveChildMaxDepth({
+        childDepth: 1,
+        configMaxDepth: 3,
+        maxDepth: 1,
+        depthBudget: 5,
+      }),
+    ).toBe(1);
+    expect(
+      resolveChildMaxDepth({
+        childDepth: 1,
+        configMaxDepth: 3,
+        maxDepth: 2,
+        depthBudget: 0,
+      }),
+    ).toBe(1);
   });
 
   it("expands leading ~ in paths", () => {

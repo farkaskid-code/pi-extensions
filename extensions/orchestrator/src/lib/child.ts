@@ -65,22 +65,65 @@ function isProcessExited(proc: ChildProcess): boolean {
   return proc.exitCode !== null || proc.signalCode !== null;
 }
 
-function terminateProcess(proc: ChildProcess, detached: boolean): void {
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function collectActiveDescendantPids(
+  children: ChildSummary[] | undefined,
+  out = new Set<number>(),
+): Set<number> {
+  if (!children) return out;
+  for (const child of children) {
+    if (
+      (child.status === "running" || child.status === "waiting_for_answer") &&
+      typeof child.pid === "number" &&
+      child.pid > 0
+    ) {
+      out.add(child.pid);
+    }
+    collectActiveDescendantPids(child.delegation, out);
+  }
+  return out;
+}
+
+function signalPid(pid: number, signal: NodeJS.Signals, detached: boolean): void {
+  try {
+    if (detached && process.platform !== "win32") {
+      process.kill(-pid, signal);
+    } else {
+      process.kill(pid, signal);
+    }
+  } catch {
+    // Process already gone.
+  }
+}
+
+function terminateProcess(
+  proc: ChildProcess,
+  detached: boolean,
+  descendantPids: number[] = [],
+): void {
   if (isProcessExited(proc) || proc.killed) return;
   const send = (signal: NodeJS.Signals) => {
-    try {
-      if (detached && proc.pid) {
-        process.kill(-proc.pid, signal);
-      } else {
-        proc.kill(signal);
-      }
-    } catch {
-      // Process already gone.
+    if (proc.pid) signalPid(proc.pid, signal, detached);
+    for (const pid of descendantPids) {
+      if (isPidAlive(pid)) signalPid(pid, signal, detached);
     }
   };
   send("SIGTERM");
   const timer = setTimeout(() => {
-    if (!isProcessExited(proc)) send("SIGKILL");
+    if (!isProcessExited(proc) && proc.pid) {
+      signalPid(proc.pid, "SIGKILL", detached);
+    }
+    for (const pid of descendantPids) {
+      if (isPidAlive(pid)) signalPid(pid, "SIGKILL", detached);
+    }
   }, KILL_GRACE_MS);
   timer.unref?.();
 }
@@ -165,6 +208,7 @@ export class ChildAgent {
       toolCalls: snap.toolCalls,
       ...(snap.lastTool ? { lastTool: snap.lastTool } : {}),
       ...(pending ? { pendingQuestion: pending.question } : {}),
+      ...(this.proc?.pid ? { pid: this.proc.pid } : {}),
       ...(this.delegationSummary ? { delegation: this.delegationSummary } : {}),
     };
   }
@@ -178,90 +222,118 @@ export class ChildAgent {
         this.delegationSummary = children;
       },
     });
-
-    const prompt = buildChildPrompt({
-      task: this.options.task,
-      context: this.options.context,
-      files: this.options.files,
-      verify: this.options.verify,
-      depth: this.options.depth,
-      maxDepth: this.options.maxDepth,
-    });
-
-    const args = [
-      "--mode",
-      "json",
-      "--no-session",
-      "--offline",
-      "--no-extensions",
-      "-e",
-      this.options.extensionPath,
-    ];
-    for (const ext of this.options.childExtensions ?? []) {
-      args.push("-e", ext);
-    }
-    if (this.options.projectTrusted) args.push("--approve");
-    if (this.options.model) args.push("--model", this.options.model);
-    if (this.options.thinking) args.push("--thinking", this.options.thinking);
-    args.push("--print", "--", prompt);
-
-    const childEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      [ENV_ROLE]: "worker",
-      [ENV_DEPTH]: String(this.options.depth),
-      [ENV_MAX_DEPTH]: String(this.options.maxDepth),
-      [ENV_SERIAL]: this.options.serial ? "1" : "0",
-      [ENV_CHILD_ID]: this.options.childId,
-      [ENV_IPC]: this.server.address,
-      [ENV_TOKEN]: token,
-    };
-    if (this.options.title) childEnv[ENV_TITLE] = this.options.title;
-    else delete childEnv[ENV_TITLE];
-    delete childEnv.PI_SESSION_FILE;
-    delete childEnv.PI_SESSION_ID;
-
-    const bin = process.env[ENV_BIN]?.trim() || "pi";
-    this.detached = process.platform !== "win32";
-
-    await this.setupDebug(args, childEnv, token);
-
-    let proc: ChildProcess;
-    try {
-      proc = spawn(bin, args, {
-        cwd: this.options.cwd,
-        env: childEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: this.detached,
-      });
-    } catch (err) {
-      this.stderr = (err as Error).message;
-      this.finish("failed", -1);
+    if (this.finished || this.cancelled) {
+      await this.server.close().catch(() => {});
       return;
     }
 
-    this.proc = proc;
-    this.startTimeout();
+    try {
+      const prompt = buildChildPrompt({
+        task: this.options.task,
+        context: this.options.context,
+        files: this.options.files,
+        verify: this.options.verify,
+        depth: this.options.depth,
+        maxDepth: this.options.maxDepth,
+      });
 
-    proc.stdout?.setEncoding("utf8");
-    proc.stdout?.on("data", (chunk: string) => {
-      this.debugOut?.write(chunk);
-      if (this.stream.feed(chunk)) this.emitProgress();
-    });
+      const args = [
+        "--mode",
+        "json",
+        "--no-session",
+        "--offline",
+        "--no-extensions",
+        "-e",
+        this.options.extensionPath,
+      ];
+      for (const ext of this.options.childExtensions ?? []) {
+        args.push("-e", ext);
+      }
+      if (this.options.projectTrusted) args.push("--approve");
+      if (this.options.model) args.push("--model", this.options.model);
+      if (this.options.thinking) args.push("--thinking", this.options.thinking);
+      args.push("--print", "--", prompt);
 
-    proc.stderr?.setEncoding("utf8");
-    proc.stderr?.on("data", (chunk: string) => {
-      this.debugErr?.write(chunk);
-      if (this.stderr.length < MAX_STDERR_CHARS * 2) this.stderr += chunk;
-    });
+      const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        [ENV_ROLE]: "worker",
+        [ENV_DEPTH]: String(this.options.depth),
+        [ENV_MAX_DEPTH]: String(this.options.maxDepth),
+        [ENV_SERIAL]: this.options.serial ? "1" : "0",
+        [ENV_CHILD_ID]: this.options.childId,
+        [ENV_IPC]: this.server.address,
+        [ENV_TOKEN]: token,
+      };
+      if (this.options.title) childEnv[ENV_TITLE] = this.options.title;
+      else delete childEnv[ENV_TITLE];
+      delete childEnv.PI_SESSION_FILE;
+      delete childEnv.PI_SESSION_ID;
 
-    proc.once("error", (err) => {
-      this.stderr = this.stderr ? `${this.stderr}\n${err.message}` : err.message;
-      this.finish("failed", -1);
-    });
-    proc.once("close", (code) => {
-      this.stream.flush();
-      this.finishFromExit(code);
-    });
+      const bin = process.env[ENV_BIN]?.trim() || "pi";
+      this.detached = process.platform !== "win32";
+
+      await this.setupDebug(args, childEnv, token);
+      if (this.finished || this.cancelled) {
+        this.closeDebug();
+        await this.server.close().catch(() => {});
+        return;
+      }
+
+      let proc: ChildProcess;
+      try {
+        proc = spawn(bin, args, {
+          cwd: this.options.cwd,
+          env: childEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+          detached: this.detached,
+        });
+      } catch (err) {
+        this.stderr = (err as Error).message;
+        throw err;
+      }
+
+      this.proc = proc;
+      proc.stdout?.setEncoding("utf8");
+      proc.stdout?.on("data", (chunk: string) => {
+        this.debugOut?.write(chunk);
+        if (this.stream.feed(chunk)) this.emitProgress();
+      });
+
+      proc.stderr?.setEncoding("utf8");
+      proc.stderr?.on("data", (chunk: string) => {
+        this.debugErr?.write(chunk);
+        if (this.stderr.length < MAX_STDERR_CHARS * 2) this.stderr += chunk;
+      });
+
+      proc.once("close", (code) => {
+        this.stream.flush();
+        this.finishFromExit(code);
+      });
+
+      const spawned = new Promise<void>((resolve, reject) => {
+        proc.once("spawn", () => resolve());
+        proc.once("error", (err) => reject(err));
+      });
+      try {
+        await spawned;
+      } catch (err) {
+        this.stderr = this.stderr ? `${this.stderr}\n${(err as Error).message}` : (err as Error).message;
+        this.finish("failed", -1);
+        throw err;
+      }
+
+      if (this.finished || this.cancelled) return;
+
+      proc.on("error", (err) => {
+        this.stderr = this.stderr ? `${this.stderr}\n${err.message}` : err.message;
+        this.finish("failed", -1);
+      });
+      this.startTimeout();
+    } catch (err) {
+      await this.server?.close().catch(() => {});
+      this.closeDebug();
+      throw err;
+    }
   }
 
   answer(questionId: string | undefined, answer: string): boolean {
@@ -295,10 +367,11 @@ export class ChildAgent {
         this.cancelTimer = undefined;
       }
       const proc = this.proc;
+      const descendantPids = [...collectActiveDescendantPids(this.delegationSummary)];
       this.cancelTimer = setTimeout(() => {
         this.cancelTimer = undefined;
         if (!this.finished && !isProcessExited(proc)) {
-          terminateProcess(proc, this.detached);
+          terminateProcess(proc, this.detached, descendantPids);
         }
       }, CANCEL_GRACE_MS);
       this.cancelTimer.unref?.();
@@ -395,7 +468,11 @@ export class ChildAgent {
     this.status = "timeout";
     this.debugEvent({ type: "timeout" });
     if (this.proc && !isProcessExited(this.proc)) {
-      terminateProcess(this.proc, this.detached);
+      terminateProcess(
+        this.proc,
+        this.detached,
+        [...collectActiveDescendantPids(this.delegationSummary)],
+      );
     } else {
       this.finish("timeout", this.proc?.exitCode ?? null);
     }

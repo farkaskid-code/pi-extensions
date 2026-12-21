@@ -6,7 +6,7 @@
  * host imports.
  */
 
-import { MAX_TOUCHED_FILES } from "./limits.ts";
+import { MAX_EVENT_LINE_CHARS, MAX_TOUCHED_FILES } from "./limits.ts";
 
 export interface WorkerSnapshot {
   turns: number;
@@ -63,7 +63,12 @@ export class WorkerEventStream {
       if (nl === -1) break;
       const line = this.buffer.slice(0, nl).trim();
       this.buffer = this.buffer.slice(nl + 1);
-      if (line && this.processLine(line)) changed = true;
+      if (line && line.length <= MAX_EVENT_LINE_CHARS && this.processLine(line)) {
+        changed = true;
+      }
+    }
+    if (this.buffer.length > MAX_EVENT_LINE_CHARS) {
+      this.buffer = "";
     }
 
     return changed;

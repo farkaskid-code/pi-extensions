@@ -28,6 +28,10 @@ export const MAX_TOUCHED_FILES = 40;
 export const MAX_STDERR_CHARS = 2_000;
 export const MAX_QUESTION_CHARS = 8_000;
 export const MAX_ANSWER_CHARS = 16_000;
+export const MAX_IPC_LINE_CHARS = 1_000_000;
+export const MAX_EVENT_LINE_CHARS = 10_000_000;
+export const IPC_AUTH_TIMEOUT_MS = 5_000;
+export const MAX_IPC_CONNECTIONS = 64;
 
 export const ENV_DEPTH = "PI_ORCHESTRATOR_DEPTH";
 export const ENV_MAX_DEPTH = "PI_ORCHESTRATOR_MAX_DEPTH";
