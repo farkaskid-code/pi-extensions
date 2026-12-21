@@ -8,22 +8,26 @@ import {
   normalizeConfigPatch,
   parseDepth,
   parseSerialEnv,
+  resolveChildMaxDepth,
   resolveModel,
   resolveModelForDepth,
   resolveThinkingForDepth,
 } from "../extensions/orchestrator/src/lib/config.ts";
 import {
+  ENV_DEBUG_DIR,
   ENV_DEPTH,
   ENV_HEALTH_URL,
   ENV_MAX_CHILDREN,
   ENV_MAX_CONCURRENCY,
   ENV_MAX_DEPTH,
+  ENV_MAX_TOTAL_AGENTS,
   ENV_MODEL,
   ENV_SERIAL,
   ENV_THINKING,
   MAX_ALLOWED_CHILDREN,
   MAX_ALLOWED_CONCURRENCY,
   MAX_ALLOWED_DEPTH,
+  MAX_ALLOWED_TOTAL_AGENTS,
   MAX_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
 } from "../extensions/orchestrator/src/lib/limits.ts";
@@ -51,11 +55,13 @@ describe("normalizeConfigPatch", () => {
         maxDepth: 99,
         maxConcurrency: 0,
         maxChildren: 999,
+        maxTotalAgents: 999,
         timeoutMs: 100,
         serial: true,
         healthUrl: "http://192.168.137.1:8080/health",
         childExtensions: [" /tmp/guard.ts ", ""],
         defaultEnabled: true,
+        debugDir: " /tmp/orch-debug ",
       }),
     ).toEqual({
       model: "strata/qwen4",
@@ -63,11 +69,13 @@ describe("normalizeConfigPatch", () => {
       maxDepth: MAX_ALLOWED_DEPTH,
       maxConcurrency: 1,
       maxChildren: MAX_ALLOWED_CHILDREN,
+      maxTotalAgents: MAX_ALLOWED_TOTAL_AGENTS,
       timeoutMs: MIN_TIMEOUT_MS,
       serial: true,
       healthUrl: "http://192.168.137.1:8080/health",
       childExtensions: ["/tmp/guard.ts"],
       defaultEnabled: true,
+      debugDir: "/tmp/orch-debug",
     });
 
     expect(
@@ -132,17 +140,21 @@ describe("mergeOrchestratorConfig and env overrides", () => {
       envConfigPatch({
         [ENV_MAX_CONCURRENCY]: "3",
         [ENV_MAX_CHILDREN]: "4",
+        [ENV_MAX_TOTAL_AGENTS]: "12",
         [ENV_MAX_DEPTH]: "abc",
         [ENV_SERIAL]: "on",
         [ENV_THINKING]: "low",
         [ENV_HEALTH_URL]: "http://127.0.0.1:8080/health",
+        [ENV_DEBUG_DIR]: "/tmp/orch-debug",
       }),
     ).toEqual({
       maxConcurrency: 3,
       maxChildren: 4,
+      maxTotalAgents: 12,
       serial: true,
       thinking: "low",
       healthUrl: "http://127.0.0.1:8080/health",
+      debugDir: "/tmp/orch-debug",
     });
   });
 });
@@ -195,6 +207,32 @@ describe("depth, serial, model, and thinking resolution", () => {
     expect(resolveThinkingForDepth(config, 2, "xhigh", "medium")).toBe("xhigh");
     expect(resolveThinkingForDepth(config, 3, undefined, "medium")).toBe("medium");
     expect(resolveThinkingForDepth(config, 3, undefined, undefined)).toBeUndefined();
+  });
+
+  it("resolves child max depth from allowSubagents, depthBudget, and absolute maxDepth", () => {
+    expect(
+      resolveChildMaxDepth({ childDepth: 1, configMaxDepth: 3, allowSubagents: false }),
+    ).toBe(1);
+    expect(
+      resolveChildMaxDepth({ childDepth: 1, configMaxDepth: 3, depthBudget: 1 }),
+    ).toBe(2);
+    expect(
+      resolveChildMaxDepth({ childDepth: 2, configMaxDepth: 3, depthBudget: 5 }),
+    ).toBe(3);
+    expect(
+      resolveChildMaxDepth({ childDepth: 1, configMaxDepth: 3, maxDepth: 2 }),
+    ).toBe(2);
+    expect(
+      resolveChildMaxDepth({
+        childDepth: 1,
+        configMaxDepth: 3,
+        maxDepth: 2,
+        allowSubagents: false,
+      }),
+    ).toBe(1);
+    expect(
+      resolveChildMaxDepth({ childDepth: 1, configMaxDepth: 3, maxDepth: Number.NaN }),
+    ).toBe(3);
   });
 
   it("validates thinking levels and settings", () => {

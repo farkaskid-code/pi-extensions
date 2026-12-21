@@ -5,21 +5,25 @@
 
 import {
   DEFAULT_MAX_CHILDREN,
+  DEFAULT_MAX_TOTAL_AGENTS,
   DEFAULT_MAX_CONCURRENCY,
   DEFAULT_MAX_DEPTH,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   DEFAULT_TIMEOUT_MS,
   ENV_DEPTH,
+  ENV_DEBUG_DIR,
   ENV_HEALTH_URL,
   ENV_MAX_CHILDREN,
   ENV_MAX_CONCURRENCY,
   ENV_MAX_DEPTH,
+  ENV_MAX_TOTAL_AGENTS,
   ENV_MODEL,
   ENV_SERIAL,
   ENV_THINKING,
   ENV_TIMEOUT_MS,
   MAX_ALLOWED_CHILDREN,
+  MAX_ALLOWED_TOTAL_AGENTS,
   MAX_ALLOWED_CONCURRENCY,
   MAX_ALLOWED_DEPTH,
   MAX_TIMEOUT_MS,
@@ -47,11 +51,13 @@ export interface OrchestratorConfigPatch {
   maxDepth?: number;
   maxConcurrency?: number;
   maxChildren?: number;
+  maxTotalAgents?: number;
   timeoutMs?: number;
   serial?: boolean;
   healthUrl?: string | null;
   childExtensions?: string[];
   defaultEnabled?: boolean;
+  debugDir?: string;
 }
 
 export interface OrchestratorConfig {
@@ -66,11 +72,13 @@ export interface OrchestratorConfig {
   maxDepth: number;
   maxConcurrency: number;
   maxChildren: number;
+  maxTotalAgents: number;
   timeoutMs: number;
   serial: boolean;
   healthUrl?: string;
   childExtensions: string[];
   defaultEnabled: boolean;
+  debugDir?: string;
 }
 
 export const DEFAULT_CONFIG: OrchestratorConfig = {
@@ -81,6 +89,7 @@ export const DEFAULT_CONFIG: OrchestratorConfig = {
   maxDepth: DEFAULT_MAX_DEPTH,
   maxConcurrency: DEFAULT_MAX_CONCURRENCY,
   maxChildren: DEFAULT_MAX_CHILDREN,
+  maxTotalAgents: DEFAULT_MAX_TOTAL_AGENTS,
   timeoutMs: DEFAULT_TIMEOUT_MS,
   serial: false,
   childExtensions: [],
@@ -170,6 +179,9 @@ export function normalizeConfigPatch(raw: unknown): OrchestratorConfigPatch {
   const maxChildren = clampInt(obj.maxChildren, 1, MAX_ALLOWED_CHILDREN);
   if (maxChildren !== undefined) patch.maxChildren = maxChildren;
 
+  const maxTotalAgents = clampInt(obj.maxTotalAgents, 1, MAX_ALLOWED_TOTAL_AGENTS);
+  if (maxTotalAgents !== undefined) patch.maxTotalAgents = maxTotalAgents;
+
   const timeoutMs = clampInt(obj.timeoutMs, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (timeoutMs !== undefined) patch.timeoutMs = timeoutMs;
 
@@ -188,6 +200,10 @@ export function normalizeConfigPatch(raw: unknown): OrchestratorConfigPatch {
       .map((entry) => entry.trim())
       .filter(Boolean);
     if (extensions.length > 0) patch.childExtensions = extensions;
+  }
+
+  if (typeof obj.debugDir === "string" && obj.debugDir.trim()) {
+    patch.debugDir = obj.debugDir.trim();
   }
 
   return patch;
@@ -212,6 +228,9 @@ export function envConfigPatch(env: Record<string, string | undefined>): Orchest
   const maxChildren = parseIntEnv(env[ENV_MAX_CHILDREN], 1, MAX_ALLOWED_CHILDREN);
   if (maxChildren !== undefined) patch.maxChildren = maxChildren;
 
+  const maxTotalAgents = parseIntEnv(env[ENV_MAX_TOTAL_AGENTS], 1, MAX_ALLOWED_TOTAL_AGENTS);
+  if (maxTotalAgents !== undefined) patch.maxTotalAgents = maxTotalAgents;
+
   const timeoutMs = parseIntEnv(env[ENV_TIMEOUT_MS], MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (timeoutMs !== undefined) patch.timeoutMs = timeoutMs;
 
@@ -222,6 +241,9 @@ export function envConfigPatch(env: Record<string, string | undefined>): Orchest
   if (healthUrl) {
     if (isValidHealthUrl(healthUrl)) patch.healthUrl = healthUrl;
   }
+
+  const debugDir = env[ENV_DEBUG_DIR]?.trim();
+  if (debugDir) patch.debugDir = debugDir;
 
   return patch;
 }
@@ -257,6 +279,7 @@ export function mergeOrchestratorConfig(
     if (patch.maxDepth !== undefined) out.maxDepth = patch.maxDepth;
     if (patch.maxConcurrency !== undefined) out.maxConcurrency = patch.maxConcurrency;
     if (patch.maxChildren !== undefined) out.maxChildren = patch.maxChildren;
+    if (patch.maxTotalAgents !== undefined) out.maxTotalAgents = patch.maxTotalAgents;
     if (patch.timeoutMs !== undefined) out.timeoutMs = patch.timeoutMs;
     if (patch.serial !== undefined) out.serial = patch.serial;
     if (patch.healthUrl === null) {
@@ -268,6 +291,7 @@ export function mergeOrchestratorConfig(
       out.childExtensions = [...patch.childExtensions];
     }
     if (patch.defaultEnabled !== undefined) out.defaultEnabled = patch.defaultEnabled;
+    if (patch.debugDir !== undefined) out.debugDir = patch.debugDir;
   }
 
   // Serial mode is single-flight: one active child per agent.
@@ -319,6 +343,25 @@ export function resolveModelForDepth(
     config.modelByDepth[String(depth)] ??
     config.model;
   return resolveModel(configured, activeModel);
+}
+
+/** Resolve the absolute max depth cap for a spawned child. */
+export function resolveChildMaxDepth(opts: {
+  childDepth: number;
+  configMaxDepth: number;
+  maxDepth?: number;
+  allowSubagents?: boolean;
+  depthBudget?: number;
+}): number {
+  let requested: number | undefined;
+  if (opts.allowSubagents === false) {
+    requested = opts.childDepth;
+  } else if (opts.depthBudget !== undefined && Number.isFinite(opts.depthBudget)) {
+    requested = opts.childDepth + Math.max(0, Math.trunc(opts.depthBudget));
+  } else if (opts.maxDepth !== undefined && Number.isFinite(opts.maxDepth)) {
+    requested = Math.max(0, Math.trunc(opts.maxDepth));
+  }
+  return Math.min(opts.configMaxDepth, requested ?? opts.configMaxDepth);
 }
 
 /** Resolve the thinking level for a child at `depth`. */

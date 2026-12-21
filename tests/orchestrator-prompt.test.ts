@@ -32,6 +32,10 @@ describe("system prompt sections", () => {
     expect(parallel).toContain("only agent that talks to the user");
     expect(parallel).toContain("ask_user");
     expect(parallel).toContain("You may run multiple subagents concurrently");
+    expect(parallel).toContain("Spawn independent layer leads or subtasks in parallel");
+    expect(parallel).toContain("Do not spawn a separate recon subagent solely to read a spec file");
+    expect(parallel).toContain("Avoid over-delegation");
+    expect(parallel).toContain("no UI is available");
 
     const serial = buildOrchestratorSystemPromptSection({ serial: true });
     expect(serial).toContain("Serial mode is enabled");
@@ -49,6 +53,8 @@ describe("system prompt sections", () => {
     expect(worker).toContain("depth 1 of max depth 3");
     expect(worker).toContain("fix auth");
     expect(worker).toContain("You may spawn subagents");
+    expect(worker).toContain("Spawn independent subtasks in parallel");
+    expect(worker).toContain("Do not spawn a subagent for a single small file");
     expect(worker).toContain("ask_parent");
 
     const leaf = buildWorkerSystemPromptSection({ depth: 3, maxDepth: 3, serial: true });
@@ -107,6 +113,40 @@ describe("formatting", () => {
     expect(text).toContain("status=completed");
     expect(text).toContain("Touched files: src/a.ts");
     expect(text).toContain("[truncated]");
+  });
+
+  it("includes delegation subtrees in child results", () => {
+    const text = formatChildResult({
+      childId: "s1",
+      depth: 1,
+      status: "completed",
+      elapsedMs: 1000,
+      snap: snapshot({ finalText: "done" }),
+      delegation: [
+        {
+          childId: "s1.1",
+          title: "worker",
+          depth: 2,
+          status: "completed",
+          elapsedMs: 500,
+          turns: 1,
+          toolCalls: 2,
+          delegation: [
+            {
+              childId: "s1.1.1",
+              depth: 3,
+              status: "completed",
+              elapsedMs: 100,
+              turns: 1,
+              toolCalls: 1,
+            },
+          ],
+        },
+      ],
+    });
+    expect(text).toContain("Delegation:");
+    expect(text).toContain("- s1.1 \"worker\" · depth=2 · completed");
+    expect(text).toContain("  - s1.1.1 · depth=3 · completed");
   });
 
   it("formats question events with answer instructions", () => {
@@ -185,5 +225,34 @@ describe("formatting", () => {
     expect(text).toContain("depth=1");
     expect(text).toContain("running");
     expect(text).toContain("bash: npm test");
+  });
+
+  it("formats recursive subagent trees when requested", () => {
+    const children = [
+      {
+        childId: "s1",
+        title: "lead",
+        depth: 1,
+        status: "completed" as const,
+        elapsedMs: 1000,
+        turns: 1,
+        toolCalls: 2,
+        delegation: [
+          {
+            childId: "s1.1",
+            title: "worker",
+            depth: 2,
+            status: "completed" as const,
+            elapsedMs: 500,
+            turns: 1,
+            toolCalls: 1,
+          },
+        ],
+      },
+    ];
+    expect(formatSubagentList(children)).not.toContain("s1.1");
+    const recursive = formatSubagentList(children, { recursive: true });
+    expect(recursive).toContain("s1 \"lead\"");
+    expect(recursive).toContain("  - s1.1 \"worker\"");
   });
 });

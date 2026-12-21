@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   JsonLineDecoder,
   askParent,
+  reserveBudget,
+  sendParentSummary,
   serializeJsonLine,
+  startBudgetServer,
   startQuestionServer,
   type QuestionPayload,
   type QuestionServer,
@@ -104,5 +107,76 @@ describe("question IPC", () => {
 
   it("serializes JSONL records", () => {
     expect(serializeJsonLine({ a: 1 })).toBe('{"a":1}\n');
+  });
+
+  it("delivers a child delegation summary to the parent", async () => {
+    let resolveSummary: ((children: unknown) => void) | undefined;
+    const summaryPromise = new Promise<unknown>((resolve) => {
+      resolveSummary = resolve;
+    });
+    const server = await startQuestionServer({
+      token: "secret",
+      onQuestion: () => {},
+      onSummary: (children) => resolveSummary?.(children),
+    });
+    try {
+      await sendParentSummary({
+        address: server.address,
+        token: "secret",
+        children: [
+          {
+            childId: "s1.1",
+            depth: 2,
+            status: "completed",
+            elapsedMs: 100,
+            turns: 1,
+            toolCalls: 1,
+          },
+        ],
+      });
+      const children = await summaryPromise;
+      expect(children).toEqual([
+        {
+          childId: "s1.1",
+          depth: 2,
+          status: "completed",
+          elapsedMs: 100,
+          turns: 1,
+          toolCalls: 1,
+        },
+      ]);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe("agent budget IPC", () => {
+  it("grants permits up to the configured total and denies the rest", async () => {
+    const server = await startBudgetServer({ token: "secret", maxAgents: 2 });
+    try {
+      expect(server.reserve()).toBe(true);
+      expect(server.remaining()).toBe(1);
+      expect(
+        await reserveBudget({ address: server.address, token: "secret" }),
+      ).toBe(true);
+      expect(server.remaining()).toBe(0);
+      expect(
+        await reserveBudget({ address: server.address, token: "secret" }),
+      ).toBe(false);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("rejects a budget request with the wrong token", async () => {
+    const server = await startBudgetServer({ token: "secret", maxAgents: 1 });
+    try {
+      await expect(
+        reserveBudget({ address: server.address, token: "wrong" }),
+      ).rejects.toThrow();
+    } finally {
+      await server.close();
+    }
   });
 });

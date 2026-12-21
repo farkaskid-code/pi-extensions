@@ -48,7 +48,10 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 - Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it replaces active tools with orchestration tools and blocks direct work tools via `tool_call`.
 - Subagents are headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Child role/depth/IPC config is passed via `PI_ORCHESTRATOR_*` env vars.
 - Question bubbling uses a per-child authenticated localhost TCP JSONL channel (`ask_parent` in child, `wait_subagent`/`answer_subagent` in parent). Only the top-level agent has `ask_user`.
+- Child IDs are hierarchical (`s1`, `s1.1`, ...). Children send a best-effort delegation summary over IPC before exit; `list_subagents({ recursive: true })` and child results show the tree.
 - Serial mode (`serial: true`, `/orchestrator serial on|off`, `--orchestrator-serial`) forces one active child per agent and blocking spawn/answer yield semantics for single-slot local inference.
+- `maxTotalAgents` is enforced by a root-side localhost budget server shared by all descendants. `allowSubagents`/`depthBudget` on `spawn_subagent` control per-task depth.
+- `debugDir` / `PI_ORCHESTRATOR_DEBUG_DIR` writes per-child meta, raw JSONL/stderr, and lifecycle events.
 - Child processes disable Pi's `docs` system-prompt section via `before_agent_start` and load only the orchestrator extension by default (`childExtensions` can add more).
 
 ### prompt-calibration

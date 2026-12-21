@@ -8,6 +8,7 @@ import {
 import {
   SubagentManager,
   type ChildHandle,
+  type ManagerOptions,
 } from "../extensions/orchestrator/src/lib/manager.ts";
 import type {
   ChildQuestion,
@@ -21,6 +22,7 @@ class FakeChild implements ChildHandle {
   readonly options: ChildAgentOptions;
   status: ChildStatus = "running";
   pending: ChildQuestion[] = [];
+  delegation: ChildSummary[] | undefined;
   private questionCounter = 0;
 
   constructor(options: ChildAgentOptions) {
@@ -73,6 +75,7 @@ class FakeChild implements ChildHandle {
       turns: 1,
       toolCalls: 2,
       ...(this.pending[0] ? { pendingQuestion: this.pending[0].question } : {}),
+      ...(this.delegation ? { delegation: this.delegation } : {}),
     };
   }
 
@@ -116,6 +119,7 @@ class FakeChild implements ChildHandle {
       inputTokens: 10,
       outputTokens: 5,
       elapsedMs: 1000,
+      ...(this.delegation ? { delegation: this.delegation } : {}),
     };
   }
 }
@@ -123,6 +127,7 @@ class FakeChild implements ChildHandle {
 function makeManager(
   configOverrides: Partial<OrchestratorConfig> = {},
   serial = false,
+  extra: Partial<ManagerOptions> = {},
 ): { manager: SubagentManager; children: FakeChild[] } {
   const children: FakeChild[] = [];
   const config = mergeOrchestratorConfig(DEFAULT_CONFIG, configOverrides);
@@ -137,6 +142,7 @@ function makeManager(
       children.push(child);
       return child;
     },
+    ...extra,
   });
   return { manager, children };
 }
@@ -229,6 +235,14 @@ describe("SubagentManager", () => {
     expect(manager.list()).toHaveLength(0);
   });
 
+  it("reports completed children as not active when cancelling", async () => {
+    const { manager, children } = makeManager();
+    await manager.spawn({ task: "work", depth: 1 });
+    children[0].complete("done");
+    await manager.waitForEvent();
+    await expect(manager.cancel("s1")).rejects.toThrow(/not active/);
+  });
+
   it("rejects answers for unknown children or children without pending questions", async () => {
     const { manager } = makeManager();
     await expect(manager.answer("nope", "x")).rejects.toThrow(/Unknown subagent/);
@@ -241,5 +255,63 @@ describe("SubagentManager", () => {
     await manager.spawn({ task: "work", depth: 1 });
     const event = await manager.waitForEvent({ timeoutMs: 10 });
     expect(event.type).toBe("timeout_wait");
+  });
+
+  it("generates hierarchical child IDs from idPrefix", async () => {
+    const { manager } = makeManager({}, false, { idPrefix: "s1" });
+    expect((await manager.spawn({ task: "one", depth: 2 })).childId).toBe("s1.1");
+    expect((await manager.spawn({ task: "two", depth: 2 })).childId).toBe("s1.2");
+  });
+
+  it("rejects spawn when the shared agent budget is exhausted", async () => {
+    const { manager } = makeManager({}, false, {
+      reserveBudget: async () => false,
+    });
+    await expect(manager.spawn({ task: "work", depth: 1 })).rejects.toThrow(
+      /Total agent budget exhausted/,
+    );
+  });
+
+  it("passes resolved per-depth model/thinking, childExtensions, and debugDir to children", async () => {
+    const { manager, children } = makeManager({
+      model: "inherit",
+      modelByDepth: { "2": "depth/two" },
+      thinkingByDepth: { "2": "low" },
+      childExtensions: ["/tmp/guard.ts"],
+      debugDir: "/tmp/orch-debug",
+    });
+    await manager.spawn({
+      task: "work",
+      depth: 2,
+      activeModel: { provider: "p", id: "m" },
+      parentThinking: "high",
+    });
+    expect(children[0].options.model).toBe("depth/two");
+    expect(children[0].options.thinking).toBe("low");
+    expect(children[0].options.childExtensions).toEqual(["/tmp/guard.ts"]);
+    expect(children[0].options.debugDir).toBe("/tmp/orch-debug");
+  });
+
+  it("keeps completed children and delegation subtrees in listAll", async () => {
+    const { manager, children } = makeManager();
+    await manager.spawn({ task: "work", depth: 1 });
+    const child = children[0];
+    child.delegation = [
+      {
+        childId: "s1.1",
+        depth: 2,
+        status: "completed",
+        elapsedMs: 100,
+        turns: 1,
+        toolCalls: 1,
+      },
+    ];
+    child.complete("done");
+    await manager.waitForEvent();
+    expect(manager.list()).toHaveLength(0);
+    const all = manager.listAll();
+    expect(all).toHaveLength(1);
+    expect(all[0].status).toBe("completed");
+    expect(all[0].delegation?.[0].childId).toBe("s1.1");
   });
 });

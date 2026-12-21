@@ -5,6 +5,9 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { createWriteStream, type WriteStream } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ThinkingLevel } from "./config.ts";
 import { WorkerEventStream, type WorkerSnapshot } from "./events.ts";
 import {
@@ -17,6 +20,7 @@ import {
   ENV_TITLE,
   ENV_TOKEN,
   ENV_BIN,
+  CANCEL_GRACE_MS,
   KILL_GRACE_MS,
   MAX_STDERR_CHARS,
 } from "./limits.ts";
@@ -52,6 +56,7 @@ export interface ChildAgentOptions {
   timeoutMs: number;
   extensionPath: string;
   childExtensions?: string[];
+  debugDir?: string;
   onEvent: (event: ChildEvent) => void;
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
 }
@@ -94,6 +99,11 @@ export class ChildAgent {
   private cancelled = false;
   private finished = false;
   private lastProgressAt = 0;
+  private delegationSummary: ChildSummary[] | undefined;
+  private cancelTimer: NodeJS.Timeout | undefined;
+  private debugOut: WriteStream | undefined;
+  private debugErr: WriteStream | undefined;
+  private debugEvents: WriteStream | undefined;
   private resolveTerminal!: (result: ChildResult) => void;
   private readonly terminalPromise: Promise<ChildResult>;
 
@@ -143,6 +153,7 @@ export class ChildAgent {
       toolCalls: snap.toolCalls,
       ...(snap.lastTool ? { lastTool: snap.lastTool } : {}),
       ...(pending ? { pendingQuestion: pending.question } : {}),
+      ...(this.delegationSummary ? { delegation: this.delegationSummary } : {}),
     };
   }
 
@@ -151,6 +162,9 @@ export class ChildAgent {
     this.server = await startQuestionServer({
       token,
       onQuestion: (question) => this.handleQuestion(question),
+      onSummary: (children) => {
+        this.delegationSummary = children;
+      },
     });
 
     const prompt = buildChildPrompt({
@@ -196,6 +210,8 @@ export class ChildAgent {
     const bin = process.env[ENV_BIN]?.trim() || "pi";
     this.detached = process.platform !== "win32";
 
+    await this.setupDebug(args, childEnv, token);
+
     let proc: ChildProcess;
     try {
       proc = spawn(bin, args, {
@@ -215,11 +231,13 @@ export class ChildAgent {
 
     proc.stdout?.setEncoding("utf8");
     proc.stdout?.on("data", (chunk: string) => {
+      this.debugOut?.write(chunk);
       if (this.stream.feed(chunk)) this.emitProgress();
     });
 
     proc.stderr?.setEncoding("utf8");
     proc.stderr?.on("data", (chunk: string) => {
+      this.debugErr?.write(chunk);
       if (this.stderr.length < MAX_STDERR_CHARS * 2) this.stderr += chunk;
     });
 
@@ -242,6 +260,7 @@ export class ChildAgent {
     }
     if (!this.pendingQuestions.has(id)) return false;
     if (!this.server.sendAnswer(id, answer)) return false;
+    this.debugEvent({ type: "answer", questionId: id, answer });
     this.pendingQuestions.delete(id);
     if (this.pendingQuestions.size === 0) {
       this.status = "running";
@@ -253,9 +272,19 @@ export class ChildAgent {
   async cancel(reason?: string): Promise<ChildResult> {
     if (this.finished) return this.terminalPromise;
     this.cancelled = true;
+    this.debugEvent({ type: "cancel", reason });
     this.server?.sendCancel(reason);
     if (this.proc && this.proc.exitCode === null) {
-      terminateProcess(this.proc, this.detached);
+      // Give the child a short grace period to exit after the IPC cancel,
+      // then escalate to SIGTERM/SIGKILL.
+      const proc = this.proc;
+      this.cancelTimer = setTimeout(() => {
+        this.cancelTimer = undefined;
+        if (!this.finished && proc.exitCode === null) {
+          terminateProcess(proc, this.detached);
+        }
+      }, CANCEL_GRACE_MS);
+      this.cancelTimer.unref?.();
     } else {
       this.finish("cancelled", this.proc?.exitCode ?? null);
     }
@@ -280,6 +309,13 @@ export class ChildAgent {
     this.pendingQuestions.set(question.id, question);
     this.status = "waiting_for_answer";
     this.pauseTimeout();
+    this.debugEvent({
+      type: "question",
+      questionId: question.id,
+      question: question.question,
+      context: question.context,
+      options: question.options,
+    });
     this.options.onEvent({
       type: "question",
       childId: this.options.childId,
@@ -336,11 +372,81 @@ export class ChildAgent {
     if (this.finished || this.timedOut) return;
     this.timedOut = true;
     this.status = "timeout";
+    this.debugEvent({ type: "timeout" });
     if (this.proc && this.proc.exitCode === null) {
       terminateProcess(this.proc, this.detached);
     } else {
       this.finish("timeout", this.proc?.exitCode ?? null);
     }
+  }
+
+  private async setupDebug(
+    args: string[],
+    childEnv: NodeJS.ProcessEnv,
+    token: string,
+  ): Promise<void> {
+    const dir = this.options.debugDir?.trim();
+    if (!dir) return;
+    try {
+      await mkdir(dir, { recursive: true });
+      const safeId = this.options.childId.replace(/[^A-Za-z0-9._-]/g, "_");
+      const meta = {
+        childId: this.options.childId,
+        title: this.options.title,
+        depth: this.options.depth,
+        maxDepth: this.options.maxDepth,
+        serial: this.options.serial,
+        model: this.options.model,
+        thinking: this.options.thinking,
+        cwd: this.options.cwd,
+        args,
+        env: {
+          [ENV_DEPTH]: childEnv[ENV_DEPTH],
+          [ENV_MAX_DEPTH]: childEnv[ENV_MAX_DEPTH],
+          [ENV_SERIAL]: childEnv[ENV_SERIAL],
+          [ENV_CHILD_ID]: childEnv[ENV_CHILD_ID],
+          [ENV_IPC]: childEnv[ENV_IPC],
+          [ENV_TOKEN]: token ? "[redacted]" : undefined,
+        },
+      };
+      await writeFile(join(dir, `${safeId}.meta.json`), `${JSON.stringify(meta, null, 2)}\n`, "utf8");
+      this.debugOut = createWriteStream(join(dir, `${safeId}.jsonl`));
+      this.debugErr = createWriteStream(join(dir, `${safeId}.stderr`));
+      this.debugEvents = createWriteStream(join(dir, `${safeId}.events.jsonl`));
+      this.debugOut.on("error", () => {});
+      this.debugErr.on("error", () => {});
+      this.debugEvents.on("error", () => {});
+      this.debugEvent({
+        type: "spawn",
+        childId: this.options.childId,
+        depth: this.options.depth,
+        title: this.options.title,
+        model: this.options.model,
+        thinking: this.options.thinking,
+      });
+    } catch {
+      this.debugOut = undefined;
+      this.debugErr = undefined;
+      this.debugEvents = undefined;
+    }
+  }
+
+  private debugEvent(event: Record<string, unknown>): void {
+    if (!this.debugEvents) return;
+    try {
+      this.debugEvents.write(`${JSON.stringify({ timestamp: new Date().toISOString(), ...event })}\n`);
+    } catch {
+      // Debug logging must never break orchestration.
+    }
+  }
+
+  private closeDebug(): void {
+    this.debugOut?.end();
+    this.debugErr?.end();
+    this.debugEvents?.end();
+    this.debugOut = undefined;
+    this.debugErr = undefined;
+    this.debugEvents = undefined;
   }
 
   private finishFromExit(exitCode: number | null): void {
@@ -365,6 +471,10 @@ export class ChildAgent {
       clearTimeout(this.timeoutTimer);
       this.timeoutTimer = undefined;
     }
+    if (this.cancelTimer) {
+      clearTimeout(this.cancelTimer);
+      this.cancelTimer = undefined;
+    }
     this.timeoutStartedAt = undefined;
 
     const snap = this.stream.snapshot();
@@ -380,6 +490,7 @@ export class ChildAgent {
       elapsedMs,
       snap,
       stderr: this.stderr,
+      delegation: this.delegationSummary,
     });
     const error =
       snap.errorMessage ??
@@ -403,7 +514,18 @@ export class ChildAgent {
       inputTokens: snap.inputTokens,
       outputTokens: snap.outputTokens,
       elapsedMs,
+      ...(this.delegationSummary ? { delegation: this.delegationSummary } : {}),
     };
+    this.debugEvent({
+      type: "finish",
+      status,
+      exitCode,
+      elapsedMs,
+      turns: snap.turns,
+      toolCalls: snap.toolCalls,
+      error: snap.errorMessage,
+    });
+    this.closeDebug();
     this.resolveTerminal(result);
     void this.server?.close().catch(() => {});
 

@@ -21,6 +21,9 @@ Or start enabled with `--orchestrator` / `--orchestrator-serial`.
 - Subagents can spawn their own children until `maxDepth`. Leaf workers only get `ask_parent` plus normal work tools.
 - Questions bubble up: child `ask_parent` → parent `wait_subagent`/`answer_subagent` → top-level `ask_user` if nobody can answer.
 - Serial mode forces one active child per agent and makes `spawn_subagent`/`answer_subagent` block until the child yields (question or completion).
+- Child IDs are hierarchical (`s1`, `s1.1`, `s1.1.1`), and children report their delegation subtree so `list_subagents({ recursive: true })` can show the full tree.
+- `spawn_subagent` accepts `allowSubagents: false` or `depthBudget` to control dynamic depth per task.
+- Set `debugDir` / `PI_ORCHESTRATOR_DEBUG_DIR` to capture per-child meta, raw JSONL/stderr, and lifecycle events.
 
 ## Config
 
@@ -35,6 +38,7 @@ Or start enabled with `--orchestrator` / `--orchestrator-serial`.
   "maxDepth": 3,
   "maxConcurrency": 2,
   "maxChildren": 8,
+  "maxTotalAgents": 16,
   "timeoutMs": 600000,
   "serial": false,
   "healthUrl": null,

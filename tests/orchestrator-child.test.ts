@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -50,7 +50,16 @@ socket.on("data", (chunk) => {
         },
       });
       socket.end();
-      setTimeout(() => process.exit(0), 10);
+      const summarySocket = createConnection({ host, port });
+      summarySocket.on("connect", () => {
+        summarySocket.write(JSON.stringify({ type: "hello", token }) + "\\n");
+        summarySocket.end(JSON.stringify({
+          type: "summary",
+          children: [{ childId: "s1.1", depth: 2, status: "completed", elapsedMs: 100, turns: 1, toolCalls: 1 }],
+        }) + "\\n");
+      });
+      summarySocket.on("close", () => process.exit(0));
+      setTimeout(() => process.exit(0), 1000).unref();
     }
   }
 });
@@ -85,10 +94,11 @@ async function installFakeChild(): Promise<void> {
   process.env[ENV_BIN] = script;
 }
 
-function makeManager(serial: boolean): SubagentManager {
+function makeManager(serial: boolean, debugDir?: string): SubagentManager {
   const config = mergeOrchestratorConfig(DEFAULT_CONFIG, {
     timeoutMs: 10_000,
     serial,
+    ...(debugDir ? { debugDir } : {}),
   });
   return new SubagentManager({
     cwd: tempDir ?? process.cwd(),
@@ -123,7 +133,38 @@ describe("ChildAgent end-to-end with a fake child process", () => {
         expect(completed.result.touchedFiles).toEqual(["src/a.ts"]);
         expect(completed.result.turns).toBe(1);
         expect(completed.result.toolCalls).toBe(1);
+        expect(completed.result.delegation?.[0].childId).toBe("s1.1");
       }
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
+  it("writes debug logs when debugDir is configured", async () => {
+    await installFakeChild();
+    const debugDir = join(tempDir!, "debug");
+    const manager = makeManager(false, debugDir);
+    try {
+      await manager.spawn({ task: "do work", depth: 1 });
+      await manager.waitForEvent();
+      await manager.answer("s1", "A");
+      await manager.waitForEvent();
+      const files = await readdir(debugDir);
+      expect(files).toContain("s1.meta.json");
+      expect(files).toContain("s1.jsonl");
+      expect(files).toContain("s1.events.jsonl");
+      const meta = JSON.parse(await readFile(join(debugDir, "s1.meta.json"), "utf8"));
+      expect(meta.childId).toBe("s1");
+      expect(meta.depth).toBe(1);
+      expect(meta.env.PI_ORCHESTRATOR_TOKEN).toBe("[redacted]");
+      const events = (await readFile(join(debugDir, "s1.events.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(events.some((event) => event.type === "spawn")).toBe(true);
+      expect(events.some((event) => event.type === "question")).toBe(true);
+      expect(events.some((event) => event.type === "answer")).toBe(true);
+      expect(events.some((event) => event.type === "finish")).toBe(true);
     } finally {
       await manager.disposeAll();
     }

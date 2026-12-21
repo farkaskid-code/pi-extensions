@@ -22,6 +22,7 @@
  * Module layout: this file is wiring only. Pure logic lives in `src/lib/`.
  */
 
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -32,13 +33,23 @@ import {
   isThinkingLevel,
   parseDepth,
   parseSerialEnv,
+  resolveChildMaxDepth,
   resolveModelForDepth,
   type OrchestratorConfig,
 } from "./lib/config.ts";
 import { clearConfigCache, loadOrchestratorConfig } from "./lib/config-io.ts";
-import { askParent } from "./lib/ipc.ts";
+import {
+  askParent,
+  reserveBudget,
+  sendParentSummary,
+  startBudgetServer,
+  type BudgetServer,
+} from "./lib/ipc.ts";
 import {
   DEFAULT_MAX_DEPTH,
+  ENV_BUDGET_ADDR,
+  ENV_BUDGET_TOKEN,
+  ENV_CHILD_ID,
   ENV_IPC,
   ENV_MAX_DEPTH,
   ENV_TITLE,
@@ -127,6 +138,18 @@ const SpawnSubagentParams = Type.Object({
         "Optional absolute max depth cap for this child's subtree (clamped to the configured maxDepth).",
     }),
   ),
+  allowSubagents: Type.Optional(
+    Type.Boolean({
+      description:
+        "Set false to force this child to be a leaf worker that does not spawn subagents.",
+    }),
+  ),
+  depthBudget: Type.Optional(
+    Type.Number({
+      description:
+        "Optional number of additional delegation levels allowed below this child.",
+    }),
+  ),
 });
 
 const WaitSubagentParams = Type.Object({
@@ -145,7 +168,13 @@ const AnswerSubagentParams = Type.Object({
   answer: Type.String({ description: "The answer to send to the subagent." }),
 });
 
-const ListSubagentsParams = Type.Object({});
+const ListSubagentsParams = Type.Object({
+  recursive: Type.Optional(
+    Type.Boolean({
+      description: "Include descendant subagents reported by children.",
+    }),
+  ),
+});
 
 const CancelSubagentParams = Type.Object({
   childId: Type.String({ description: "The subagent to cancel." }),
@@ -196,9 +225,11 @@ export default function (pi: ExtensionAPI) {
 
   let config: OrchestratorConfig = DEFAULT_CONFIG;
   let manager: SubagentManager | undefined;
+  let budgetServer: BudgetServer | undefined;
   let modeEnabled = false;
   let savedTools: string[] | undefined;
   let serialOverride: boolean | undefined;
+  let summarySent = false;
 
   async function refreshConfig(ctx: ExtensionContext): Promise<OrchestratorConfig> {
     config = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
@@ -212,12 +243,49 @@ export default function (pi: ExtensionAPI) {
     return cfg.serial;
   }
 
+  async function ensureBudgetServer(cfg: OrchestratorConfig): Promise<void> {
+    if (isChild) return;
+    if (budgetServer && budgetServer.maxAgents === cfg.maxTotalAgents) return;
+    if (budgetServer) {
+      await budgetServer.close().catch(() => {});
+      budgetServer = undefined;
+    }
+    const token = randomBytes(16).toString("hex");
+    budgetServer = await startBudgetServer({
+      token,
+      maxAgents: cfg.maxTotalAgents,
+    });
+    process.env[ENV_BUDGET_ADDR] = budgetServer.address;
+    process.env[ENV_BUDGET_TOKEN] = token;
+  }
+
+  async function closeBudgetServer(): Promise<void> {
+    if (budgetServer) {
+      await budgetServer.close().catch(() => {});
+      budgetServer = undefined;
+    }
+    delete process.env[ENV_BUDGET_ADDR];
+    delete process.env[ENV_BUDGET_TOKEN];
+  }
+
   function getManager(ctx: ExtensionContext): SubagentManager {
     if (!manager) {
+      const childBudgetAddress = process.env[ENV_BUDGET_ADDR]?.trim();
+      const childBudgetToken = process.env[ENV_BUDGET_TOKEN]?.trim();
       manager = new SubagentManager({
         cwd: ctx.cwd,
         projectTrusted: ctx.isProjectTrusted(),
         extensionPath: EXTENSION_PATH,
+        idPrefix: isChild ? process.env[ENV_CHILD_ID]?.trim() : undefined,
+        reserveBudget: isChild
+          ? childBudgetAddress && childBudgetToken
+            ? () =>
+                reserveBudget({
+                  address: childBudgetAddress,
+                  token: childBudgetToken,
+                })
+            : undefined
+          : async () => (budgetServer ? budgetServer.reserve() : true),
         getConfig: () => loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted()),
         isSerial: () => {
           if (isChild) return parseSerialEnv(process.env) ? true : undefined;
@@ -228,6 +296,23 @@ export default function (pi: ExtensionAPI) {
       });
     }
     return manager;
+  }
+
+  async function sendSummaryToParent(): Promise<void> {
+    if (!isChild || summarySent || !manager) return;
+    const address = process.env[ENV_IPC]?.trim();
+    const token = process.env[ENV_TOKEN]?.trim();
+    if (!address || !token) return;
+    summarySent = true;
+    try {
+      await sendParentSummary({
+        address,
+        token,
+        children: manager.listAll(),
+      });
+    } catch {
+      // Summary reporting is best-effort.
+    }
   }
 
   function serialStatusLabel(cfg: OrchestratorConfig): string {
@@ -243,6 +328,7 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     const cfg = await refreshConfig(ctx);
+    await ensureBudgetServer(cfg);
     savedTools = opts.savedTools ?? pi.getActiveTools();
     modeEnabled = true;
     pi.setActiveTools(ORCHESTRATOR_TOOL_NAMES);
@@ -274,6 +360,7 @@ export default function (pi: ExtensionAPI) {
       pi.setActiveTools(savedTools);
       savedTools = undefined;
     }
+    await closeBudgetServer();
     pi.appendEntry(MODE_ENTRY_TYPE, {
       enabled: false,
       serialOverride,
@@ -292,6 +379,7 @@ export default function (pi: ExtensionAPI) {
       promptGuidelines: [
         "Give each subagent a self-contained brief: goal, constraints, relevant context, target files, and verification command if applicable.",
         "Use spawn_subagent for all implementation, investigation, and verification work; do not do the work yourself.",
+        "Use allowSubagents: false or depthBudget to keep simple tasks shallow.",
       ],
       parameters: SpawnSubagentParams,
       defaultActive,
@@ -310,6 +398,13 @@ export default function (pi: ExtensionAPI) {
             { status: "depth_limit", depth: childDepth },
           );
         }
+        const requestedMaxDepth = resolveChildMaxDepth({
+          childDepth,
+          configMaxDepth: cfg.maxDepth,
+          maxDepth: params.maxDepth,
+          allowSubagents: params.allowSubagents,
+          depthBudget: params.depthBudget,
+        });
 
         const m = getManager(ctx);
         const modelForProgress = resolveModelForDepth(
@@ -344,7 +439,7 @@ export default function (pi: ExtensionAPI) {
             files: params.files,
             verify: params.verify,
             depth: childDepth,
-            maxDepth: params.maxDepth,
+            maxDepth: requestedMaxDepth,
             model: params.model,
             thinking: isThinkingLevel(params.thinking) ? params.thinking : undefined,
             activeModel: ctx.model,
@@ -470,14 +565,20 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: "list_subagents",
       label: "List Subagents",
-      description: "List active subagents with their status, depth, elapsed time, and activity.",
-      promptSnippet: "List active subagents and their status",
+      description:
+        "List subagents with their status, depth, elapsed time, and activity. Use recursive: true to include descendant trees.",
+      promptSnippet: "List subagents and their status",
+      promptGuidelines: [
+        "Use list_subagents with recursive: true to inspect the full delegation tree.",
+      ],
       parameters: ListSubagentsParams,
       defaultActive,
       executionMode: "sequential",
-      async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-        const list = getManager(ctx).list();
-        return textResult(formatSubagentList(list), { count: list.length });
+      async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+        const list = getManager(ctx).listAll();
+        return textResult(formatSubagentList(list, { recursive: params.recursive === true }), {
+          count: list.length,
+        });
       },
     });
 
@@ -531,10 +632,11 @@ export default function (pi: ExtensionAPI) {
             `  maxDepth: ${cfg.maxDepth}`,
             `  maxConcurrency: ${cfg.maxConcurrency}`,
             `  maxChildren: ${cfg.maxChildren}`,
+            `  maxTotalAgents: ${cfg.maxTotalAgents}`,
             `  timeoutMs: ${cfg.timeoutMs}`,
             `  active subagents: ${active.length}`,
           ];
-          if (active.length > 0) lines.push(formatSubagentList(active));
+          if (active.length > 0) lines.push(formatSubagentList(active, { recursive: true }));
           ctx.ui.notify(lines.join("\n"), "info");
           return;
         }
@@ -599,7 +701,13 @@ export default function (pi: ExtensionAPI) {
         try {
           let answer: string | undefined;
           if (params.options && params.options.length > 0) {
-            answer = await ctx.ui.select(title, params.options);
+            const other = "Type something...";
+            const choice = await ctx.ui.select(title, [...params.options, other]);
+            if (choice === other) {
+              answer = await ctx.ui.input("Your answer", "Type your answer...");
+            } else {
+              answer = choice;
+            }
           } else {
             answer = await ctx.ui.input(title, "Your answer...");
           }
@@ -680,9 +788,11 @@ export default function (pi: ExtensionAPI) {
       await manager.disposeAll();
       manager = undefined;
     }
+    if (!isChild) await closeBudgetServer();
     modeEnabled = false;
     savedTools = undefined;
     serialOverride = undefined;
+    summarySent = false;
     if (isChild) return;
 
     let persisted: PersistedMode | undefined;
@@ -712,11 +822,17 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
+  pi.on("agent_end", async () => {
+    if (isChild) await sendSummaryToParent();
+  });
+
   pi.on("session_shutdown", async () => {
+    if (isChild) await sendSummaryToParent();
     if (manager) {
       await manager.disposeAll();
       manager = undefined;
     }
+    if (!isChild) await closeBudgetServer();
     clearConfigCache();
   });
 

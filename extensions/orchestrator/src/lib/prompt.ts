@@ -52,9 +52,13 @@ export function buildOrchestratorSystemPromptSection(opts: { serial: boolean }):
     "Delegation rules:",
     "- For a simple task, spawn one subagent with a self-contained brief and let it do the work.",
     "- For a complex task, decompose it into independent subtasks and spawn subagents for them, or delegate a larger subtask to a subagent that can further delegate.",
+    "- Spawn independent layer leads or subtasks in parallel immediately; do not serialize independent work.",
+    "- Do not spawn a separate recon subagent solely to read a spec file named by the user; pass the path to the subagent that will do the work. Use recon only when the repo is unknown/large or the spec is ambiguous.",
+    "- Avoid over-delegation: do not spawn a subagent for a single small file or trivial edit; workers should do small tasks directly.",
     "- Give every subagent a self-contained brief: goal, constraints, relevant context, target files, and verification command if applicable.",
     "- Ask for concise structured reports (summary, changes, verification, blockers, notes). Do not ask for raw logs or full file contents.",
-    "- Use list_subagents to track active work and cancel_subagent to stop work that is no longer needed.",
+    "- Use list_subagents (recursive: true for the full tree) to track active work and cancel_subagent to stop work that is no longer needed.",
+    "- If ask_user reports that no UI is available, make a conservative decision and record it in your final report.",
     "- Do not claim work is complete without a subagent result confirming it.",
     "",
     ...serialRules,
@@ -86,7 +90,8 @@ export function buildWorkerSystemPromptSection(opts: {
       "",
       "Delegation:",
       "- You may spawn subagents for self-contained subtasks when it reduces context load or parallelizes independent work.",
-      "- Do the work directly when the task is small or when you already have enough context.",
+      "- Spawn independent subtasks in parallel when useful.",
+      "- Do the work directly when the task is small or when you already have enough context. Do not spawn a subagent for a single small file or trivial edit.",
       "- You are the parent of any subagents you spawn: answer their questions when you can; otherwise bubble them up with ask_parent.",
       "- Use wait_subagent to receive child questions/completions and answer_subagent to reply.",
     );
@@ -200,6 +205,21 @@ export interface ChildOutcomeFormat {
   elapsedMs: number;
   snap: WorkerSnapshot;
   stderr?: string;
+  delegation?: ChildSummary[];
+}
+
+function formatDelegationLines(children: ChildSummary[], indent = ""): string[] {
+  const lines: string[] = [];
+  for (const child of children) {
+    const title = child.title ? ` "${child.title}"` : "";
+    lines.push(
+      `${indent}- ${child.childId}${title} · depth=${child.depth} · ${child.status}`,
+    );
+    if (child.delegation && child.delegation.length > 0) {
+      lines.push(...formatDelegationLines(child.delegation, `${indent}  `));
+    }
+  }
+  return lines;
 }
 
 /** Format a child's final result returned to its parent. */
@@ -231,6 +251,9 @@ export function formatChildResult(outcome: ChildOutcomeFormat): string {
   }
   if (outcome.snap.errorMessage) {
     lines.push(`Subagent error: ${outcome.snap.errorMessage}`);
+  }
+  if (outcome.delegation && outcome.delegation.length > 0) {
+    lines.push("Delegation:", ...formatDelegationLines(outcome.delegation));
   }
 
   const body = outcome.snap.finalText.trim();
@@ -269,19 +292,29 @@ function formatChildEvent(event: ChildEvent): string {
   return event.result.text;
 }
 
-export function formatSubagentList(children: ChildSummary[]): string {
+export function formatSubagentList(
+  children: ChildSummary[],
+  opts: { recursive?: boolean } = {},
+): string {
   if (children.length === 0) return "No active subagents.";
-  return children
-    .map((child) => {
-      const title = child.title ? ` "${child.title}"` : "";
-      const secs = Math.max(0, Math.round(child.elapsedMs / 1000));
-      const activity = child.lastTool ? ` · ${child.lastTool}` : "";
-      const pending = child.pendingQuestion
-        ? ` · question: ${truncateText(child.pendingQuestion, 160)}`
-        : "";
-      return `- ${child.childId}${title} · depth=${child.depth} · ${child.status} · ${secs}s · turns=${child.turns} · tools=${child.toolCalls}${activity}${pending}`;
-    })
-    .join("\n");
+  const formatOne = (child: ChildSummary, indent: string): string[] => {
+    const title = child.title ? ` "${child.title}"` : "";
+    const secs = Math.max(0, Math.round(child.elapsedMs / 1000));
+    const activity = child.lastTool ? ` · ${child.lastTool}` : "";
+    const pending = child.pendingQuestion
+      ? ` · question: ${truncateText(child.pendingQuestion, 160)}`
+      : "";
+    const lines = [
+      `${indent}- ${child.childId}${title} · depth=${child.depth} · ${child.status} · ${secs}s · turns=${child.turns} · tools=${child.toolCalls}${activity}${pending}`,
+    ];
+    if (opts.recursive && child.delegation && child.delegation.length > 0) {
+      for (const nested of child.delegation) {
+        lines.push(...formatOne(nested, `${indent}  `));
+      }
+    }
+    return lines;
+  };
+  return children.flatMap((child) => formatOne(child, "")).join("\n");
 }
 
 export function formatManagerEvent(event: ManagerEvent): string {
@@ -297,14 +330,14 @@ export function formatManagerEvent(event: ManagerEvent): string {
     case "needs_answer":
       return [
         "Subagent(s) are waiting for an answer:",
-        formatSubagentList(event.children),
+        formatSubagentList(event.children, { recursive: true }),
         "",
         "Use answer_subagent({ childId, answer }) to reply. If you cannot answer, bubble the question up with ask_user (top-level) or ask_parent (subagent).",
       ].join("\n");
     case "timeout_wait":
       return [
         "Timed out waiting for a subagent event. Active subagents:",
-        formatSubagentList(event.active),
+        formatSubagentList(event.active, { recursive: true }),
         "",
         "Call wait_subagent again to continue waiting.",
       ].join("\n");

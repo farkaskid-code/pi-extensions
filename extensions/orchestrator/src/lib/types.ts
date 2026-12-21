@@ -34,6 +34,7 @@ export interface ChildResult {
   inputTokens: number;
   outputTokens: number;
   elapsedMs: number;
+  delegation?: ChildSummary[];
 }
 
 export interface ChildSummary {
@@ -46,6 +47,7 @@ export interface ChildSummary {
   toolCalls: number;
   lastTool?: string;
   pendingQuestion?: string;
+  delegation?: ChildSummary[];
 }
 
 export type ChildEvent =

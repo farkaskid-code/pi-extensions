@@ -7,6 +7,7 @@
  */
 
 import { createConnection, createServer, type Server, type Socket } from "node:net";
+import type { ChildSummary } from "./types.ts";
 
 export interface QuestionPayload {
   id: string;
@@ -18,6 +19,7 @@ export interface QuestionPayload {
 export interface QuestionServerOptions {
   token: string;
   onQuestion: (question: QuestionPayload) => void;
+  onSummary?: (children: ChildSummary[]) => void;
   onConnect?: () => void;
   onDisconnect?: () => void;
 }
@@ -119,6 +121,11 @@ export async function startQuestionServer(
         }
         pendingSockets.set(payload.id, socket);
         options.onQuestion(payload);
+        return;
+      }
+
+      if (raw.type === "summary" && Array.isArray(raw.children)) {
+        options.onSummary?.(raw.children as ChildSummary[]);
       }
     };
 
@@ -264,5 +271,169 @@ export function askParent(options: AskParentOptions): Promise<string> {
     });
     socket.on("error", (error) => finish(error));
     socket.on("close", () => finish(new Error("Parent connection closed")));
+  });
+}
+
+export interface SendParentSummaryOptions {
+  address: string;
+  token: string;
+  children: ChildSummary[];
+}
+
+/** Child-side fire-and-forget delegation summary sent before exit. */
+export function sendParentSummary(options: SendParentSummaryOptions): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const parsed = parseAddress(options.address);
+    if (!parsed) {
+      reject(new Error(`Invalid orchestrator IPC address: ${options.address}`));
+      return;
+    }
+    const socket = createConnection({ host: parsed.host, port: parsed.port });
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    socket.on("connect", () => {
+      socket.write(serializeJsonLine({ type: "hello", token: options.token }));
+      socket.end(serializeJsonLine({ type: "summary", children: options.children }), () => finish());
+    });
+    socket.on("error", (error) => finish(error));
+    socket.on("close", () => finish(new Error("Parent connection closed")));
+  });
+}
+
+export interface BudgetServerOptions {
+  token: string;
+  maxAgents: number;
+}
+
+export interface BudgetServer {
+  address: string;
+  port: number;
+  readonly maxAgents: number;
+  remaining(): number;
+  reserve(): boolean;
+  close(): Promise<void>;
+}
+
+/** Root-side shared budget server limiting total spawned agents across the tree. */
+export async function startBudgetServer(options: BudgetServerOptions): Promise<BudgetServer> {
+  const connections = new Set<Socket>();
+  let remaining = Math.max(0, Math.trunc(options.maxAgents));
+  const maxAgents = remaining;
+
+  const server: Server = createServer((socket) => {
+    connections.add(socket);
+    socket.setEncoding("utf8");
+    let authenticated = false;
+    const decoder = new JsonLineDecoder();
+
+    const handleMessage = (raw: unknown) => {
+      if (!isRecord(raw)) return;
+      if (!authenticated) {
+        if (raw.type === "hello" && raw.token === options.token) {
+          authenticated = true;
+        } else {
+          socket.destroy();
+        }
+        return;
+      }
+      if (raw.type === "reserve" && typeof raw.id === "string") {
+        const granted = remaining > 0;
+        if (granted) remaining--;
+        socket.write(
+          serializeJsonLine({
+            type: "reserved",
+            id: raw.id,
+            granted,
+            remaining,
+          }),
+        );
+      }
+    };
+
+    socket.on("data", (chunk: string) => {
+      for (const message of decoder.push(chunk)) handleMessage(message);
+    });
+    socket.on("error", () => {});
+    socket.on("close", () => connections.delete(socket));
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+
+  const addressInfo = server.address();
+  if (!addressInfo || typeof addressInfo === "string") {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    throw new Error("Failed to bind orchestrator budget server");
+  }
+
+  return {
+    address: `127.0.0.1:${addressInfo.port}`,
+    port: addressInfo.port,
+    maxAgents,
+    remaining: () => remaining,
+    reserve: () => {
+      if (remaining <= 0) return false;
+      remaining--;
+      return true;
+    },
+    async close(): Promise<void> {
+      for (const socket of connections) socket.destroy();
+      connections.clear();
+      if (!server.listening) return;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+export interface ReserveBudgetOptions {
+  address: string;
+  token: string;
+}
+
+/** Child-side request for one agent permit from the root budget server. */
+export function reserveBudget(options: ReserveBudgetOptions): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const parsed = parseAddress(options.address);
+    if (!parsed) {
+      reject(new Error(`Invalid orchestrator budget address: ${options.address}`));
+      return;
+    }
+    const id = `b_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const socket = createConnection({ host: parsed.host, port: parsed.port });
+    const decoder = new JsonLineDecoder();
+    let settled = false;
+    const finish = (error: Error | undefined, granted?: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(granted === true);
+    };
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      socket.write(serializeJsonLine({ type: "hello", token: options.token }));
+      socket.write(serializeJsonLine({ type: "reserve", id }));
+    });
+    socket.on("data", (chunk: string) => {
+      for (const raw of decoder.push(chunk)) {
+        if (!isRecord(raw)) continue;
+        if (raw.type === "reserved" && raw.id === id) {
+          finish(undefined, raw.granted === true);
+        }
+      }
+    });
+    socket.on("error", (error) => finish(error));
+    socket.on("close", () => finish(new Error("Budget server connection closed")));
   });
 }

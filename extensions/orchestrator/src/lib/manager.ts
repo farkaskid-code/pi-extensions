@@ -39,6 +39,10 @@ export interface ManagerOptions {
   getConfig: () => Promise<OrchestratorConfig>;
   /** Explicit serial override (command/flag/env); config.serial is used when undefined. */
   isSerial: () => boolean | undefined;
+  /** Hierarchical ID prefix for children (e.g. "s1" -> "s1.1"). */
+  idPrefix?: string;
+  /** Optional shared total-agent budget reservation. */
+  reserveBudget?: () => Promise<boolean>;
   /** Test seam: override child construction. */
   createChild?: (options: ChildAgentOptions) => ChildHandle;
 }
@@ -84,7 +88,9 @@ async function checkHealth(url: string): Promise<void> {
 export class SubagentManager {
   private readonly options: ManagerOptions;
   private readonly createChild: (options: ChildAgentOptions) => ChildHandle;
+  private readonly idPrefix: string;
   private readonly children = new Map<string, ChildHandle>();
+  private readonly allSummaries = new Map<string, ChildSummary>();
   private readonly queues = new Map<string, ChildEvent[]>();
   private readonly waiters = new Set<() => void>();
   private counter = 0;
@@ -92,6 +98,7 @@ export class SubagentManager {
 
   constructor(options: ManagerOptions) {
     this.options = options;
+    this.idPrefix = options.idPrefix?.trim() || "";
     this.createChild = options.createChild ?? ((childOptions) => new ChildAgent(childOptions));
   }
 
@@ -143,6 +150,13 @@ export class SubagentManager {
       await checkHealth(config.healthUrl);
     }
 
+    if (this.options.reserveBudget) {
+      const granted = await this.options.reserveBudget();
+      if (!granted) {
+        throw new Error("Total agent budget exhausted; cannot spawn another subagent.");
+      }
+    }
+
     const model = resolveModelForDepth(
       config,
       request.depth,
@@ -156,7 +170,8 @@ export class SubagentManager {
       request.parentThinking,
     );
 
-    const childId = `s${++this.counter}`;
+    const baseId = `s${++this.counter}`;
+    const childId = this.idPrefix ? `${this.idPrefix}.${baseId.slice(1)}` : baseId;
     const child = this.createChild({
       childId,
       title: request.title,
@@ -174,17 +189,20 @@ export class SubagentManager {
       timeoutMs: config.timeoutMs,
       extensionPath: this.options.extensionPath,
       childExtensions: config.childExtensions,
+      debugDir: config.debugDir,
       onEvent: (event) => this.enqueue(event),
       onProgress: request.onProgress,
     });
 
     this.children.set(childId, child);
+    this.allSummaries.set(childId, child.getSummary());
     this.spawnedCount++;
     try {
       await child.start();
     } catch (err) {
       this.children.delete(childId);
       this.queues.delete(childId);
+      this.allSummaries.delete(childId);
       this.spawnedCount = Math.max(0, this.spawnedCount - 1);
       throw err;
     }
@@ -258,10 +276,22 @@ export class SubagentManager {
     return [...this.children.values()].map((child) => child.getSummary());
   }
 
+  /** All children spawned by this agent, including completed ones and delegation subtrees. */
+  listAll(): ChildSummary[] {
+    return [...this.allSummaries.values()];
+  }
+
   async cancel(childId: string): Promise<ChildResult> {
     const child = this.children.get(childId);
-    if (!child) throw new Error(`Unknown subagent: ${childId}`);
+    if (!child) {
+      const summary = this.allSummaries.get(childId);
+      if (summary) {
+        throw new Error(`Subagent ${childId} is not active (status: ${summary.status}).`);
+      }
+      throw new Error(`Unknown subagent: ${childId}`);
+    }
     const result = await child.cancel("Cancelled by parent");
+    this.allSummaries.set(childId, child.getSummary());
     this.children.delete(childId);
     this.queues.delete(childId);
     this.notify();
@@ -277,6 +307,14 @@ export class SubagentManager {
   }
 
   private enqueue(event: ChildEvent): void {
+    const child = this.children.get(event.childId);
+    if (child) {
+      const summary = child.getSummary();
+      if (event.type !== "question" && event.result.delegation) {
+        summary.delegation = event.result.delegation;
+      }
+      this.allSummaries.set(event.childId, summary);
+    }
     if (event.type === "question") {
       const queue = this.queues.get(event.childId) ?? [];
       queue.push(event);
