@@ -61,8 +61,12 @@ export interface ChildAgentOptions {
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
 }
 
+function isProcessExited(proc: ChildProcess): boolean {
+  return proc.exitCode !== null || proc.signalCode !== null;
+}
+
 function terminateProcess(proc: ChildProcess, detached: boolean): void {
-  if (proc.exitCode !== null || proc.killed) return;
+  if (isProcessExited(proc) || proc.killed) return;
   const send = (signal: NodeJS.Signals) => {
     try {
       if (detached && proc.pid) {
@@ -76,7 +80,7 @@ function terminateProcess(proc: ChildProcess, detached: boolean): void {
   };
   send("SIGTERM");
   const timer = setTimeout(() => {
-    if (proc.exitCode === null) send("SIGKILL");
+    if (!isProcessExited(proc)) send("SIGKILL");
   }, KILL_GRACE_MS);
   timer.unref?.();
 }
@@ -100,6 +104,7 @@ export class ChildAgent {
   private finished = false;
   private lastProgressAt = 0;
   private delegationSummary: ChildSummary[] | undefined;
+  private onProgress: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined;
   private cancelTimer: NodeJS.Timeout | undefined;
   private debugOut: WriteStream | undefined;
   private debugErr: WriteStream | undefined;
@@ -110,6 +115,7 @@ export class ChildAgent {
   constructor(options: ChildAgentOptions) {
     this.options = options;
     this.childId = options.childId;
+    this.onProgress = options.onProgress;
     this.timeoutRemainingMs = options.timeoutMs;
     this.terminalPromise = new Promise<ChildResult>((resolve) => {
       this.resolveTerminal = resolve;
@@ -122,6 +128,12 @@ export class ChildAgent {
 
   getStatus(): ChildStatus {
     return this.status;
+  }
+
+  setProgressCallback(
+    callback: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined,
+  ): void {
+    this.onProgress = callback;
   }
 
   getPendingQuestions(): ChildQuestion[] {
@@ -253,7 +265,7 @@ export class ChildAgent {
   }
 
   answer(questionId: string | undefined, answer: string): boolean {
-    if (this.finished || !this.server) return false;
+    if (this.finished || this.timedOut || this.cancelled || !this.server) return false;
     let id = questionId;
     if (!id) {
       if (this.pendingQuestions.size !== 1) return false;
@@ -275,13 +287,17 @@ export class ChildAgent {
     this.cancelled = true;
     this.debugEvent({ type: "cancel", reason });
     this.server?.sendCancel(reason);
-    if (this.proc && this.proc.exitCode === null) {
+    if (this.proc && !isProcessExited(this.proc)) {
       // Give the child a short grace period to exit after the IPC cancel,
       // then escalate to SIGTERM/SIGKILL.
+      if (this.cancelTimer) {
+        clearTimeout(this.cancelTimer);
+        this.cancelTimer = undefined;
+      }
       const proc = this.proc;
       this.cancelTimer = setTimeout(() => {
         this.cancelTimer = undefined;
-        if (!this.finished && proc.exitCode === null) {
+        if (!this.finished && !isProcessExited(proc)) {
           terminateProcess(proc, this.detached);
         }
       }, CANCEL_GRACE_MS);
@@ -300,7 +316,7 @@ export class ChildAgent {
   }
 
   private handleQuestion(payload: QuestionPayload): void {
-    if (this.finished) return;
+    if (this.finished || this.timedOut || this.cancelled) return;
     const question: ChildQuestion = {
       id: payload.id,
       question: payload.question,
@@ -327,11 +343,15 @@ export class ChildAgent {
   }
 
   private emitProgress(): void {
-    if (this.finished || !this.options.onProgress) return;
+    if (this.finished || !this.onProgress) return;
     const now = Date.now();
     if (now - this.lastProgressAt < 400) return;
     this.lastProgressAt = now;
-    this.options.onProgress(this.stream.snapshot(), this.getElapsedMs());
+    try {
+      this.onProgress(this.stream.snapshot(), this.getElapsedMs());
+    } catch {
+      // Progress callbacks must never break the child lifecycle.
+    }
   }
 
   private startTimeout(): void {
@@ -374,7 +394,7 @@ export class ChildAgent {
     this.timedOut = true;
     this.status = "timeout";
     this.debugEvent({ type: "timeout" });
-    if (this.proc && this.proc.exitCode === null) {
+    if (this.proc && !isProcessExited(this.proc)) {
       terminateProcess(this.proc, this.detached);
     } else {
       this.finish("timeout", this.proc?.exitCode ?? null);

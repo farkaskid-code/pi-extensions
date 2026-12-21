@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   envConfigPatch,
+  expandHomePath,
   mergeOrchestratorConfig,
   normalizeConfigPatch,
   type OrchestratorConfig,
@@ -58,5 +59,17 @@ export async function loadOrchestratorConfig(
   const projectPatch = projectTrusted
     ? await cachedPatch(`project:${cwd}`, join(cwd, PROJECT_CONFIG_REL))
     : undefined;
-  return mergeOrchestratorConfig(globalPatch, projectPatch, envConfigPatch(process.env));
+  const config = mergeOrchestratorConfig(
+    globalPatch,
+    projectPatch,
+    envConfigPatch(process.env),
+  );
+  const home = homedir();
+  if (config.debugDir) {
+    config.debugDir = expandHomePath(config.debugDir, home);
+  }
+  config.childExtensions = config.childExtensions.map((ext) =>
+    expandHomePath(ext, home),
+  );
+  return config;
 }

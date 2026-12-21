@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 - 2026-12-21
+
+- Scoped child progress callbacks to active serial waits and guarded progress updates so stale `onUpdate` calls cannot outlive tool calls.
+- Tool failures now return `isError: true` (concurrency/depth/budget limits, unknown children, `ask_parent` failures, etc.).
+- Added abort-signal support to `spawn_subagent`, `wait_subagent`, and `answer_subagent` waits.
+- Fixed timeout/cancel races where a late question could flip a dying child back to `waiting_for_answer`.
+- Process termination now treats `signalCode` as exited and avoids signaling reused PIDs after SIGTERM.
+- Fixed the `disposeAll`/in-flight-spawn race so children cannot be orphaned during shutdown.
+- Children now send debounced delegation-summary updates on tree changes, so recursive status can show active grandchildren.
+- Ignored late child events after removal; expanded `~` in `debugDir`/`childExtensions`; added budget lease tracking so releases cannot inflate the budget.
+- Cleared duplicate cancel timers, improved completed-child `answer_subagent` errors, counted `cacheWrite` tokens, and removed duplicate option text from `ask_user` dialogs.
+
 ## 0.3.0 - 2026-12-21
 
 - Retain completed child results and allow re-fetching them via `wait_subagent({ childId })`; completed children with no final text now return a clear fallback summary.

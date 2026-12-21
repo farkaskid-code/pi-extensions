@@ -156,18 +156,29 @@ describe("agent budget IPC", () => {
   it("grants permits up to the configured total and denies the rest", async () => {
     const server = await startBudgetServer({ token: "secret", maxAgents: 2 });
     try {
-      expect(server.reserve()).toBe(true);
+      const localLease = server.reserve();
+      expect(localLease).toBeTruthy();
       expect(server.remaining()).toBe(1);
-      expect(
-        await reserveBudget({ address: server.address, token: "secret" }),
-      ).toBe(true);
+      const netLease = await reserveBudget({ address: server.address, token: "secret" });
+      expect(netLease).toBeTruthy();
       expect(server.remaining()).toBe(0);
       expect(
         await reserveBudget({ address: server.address, token: "secret" }),
-      ).toBe(false);
-      server.release();
+      ).toBeUndefined();
+      server.release(localLease!);
       expect(server.remaining()).toBe(1);
-      await releaseBudget({ address: server.address, token: "secret" });
+      await releaseBudget({
+        address: server.address,
+        token: "secret",
+        leaseId: netLease!,
+      });
+      expect(server.remaining()).toBe(2);
+      // Releasing the same lease again must not inflate the budget.
+      await releaseBudget({
+        address: server.address,
+        token: "secret",
+        leaseId: netLease!,
+      });
       expect(server.remaining()).toBe(2);
     } finally {
       await server.close();

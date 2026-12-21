@@ -51,6 +51,21 @@ describe("orchestrator WorkerEventStream", () => {
     expect(snap.errorMessage).toBeUndefined();
   });
 
+  it("counts cacheWrite tokens as input", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      `${JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 10, cacheRead: 20, cacheWrite: 30, output: 5 },
+          content: [{ type: "text", text: "ok" }],
+        },
+      })}\n`,
+    );
+    expect(stream.snapshot().inputTokens).toBe(60);
+  });
+
   it("clears a transient assistant error after a later successful message", () => {
     const stream = new WorkerEventStream();
     stream.feed(

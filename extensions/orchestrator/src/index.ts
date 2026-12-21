@@ -221,6 +221,18 @@ function textResult(text: string, details: Record<string, unknown> = {}) {
   };
 }
 
+function errorResult(text: string, details: Record<string, unknown> = {}) {
+  return {
+    content: [{ type: "text" as const, text }],
+    details,
+    isError: true,
+  };
+}
+
+function eventIsError(event: { type: string }): boolean {
+  return event.type === "failed" || event.type === "timeout";
+}
+
 function parseEnvMaxDepth(env: NodeJS.ProcessEnv): number {
   const raw = env[ENV_MAX_DEPTH]?.trim();
   if (!raw || !/^\d+$/.test(raw)) return DEFAULT_MAX_DEPTH;
@@ -238,7 +250,8 @@ export default function (pi: ExtensionAPI) {
   let modeEnabled = false;
   let savedTools: string[] | undefined;
   let serialOverride: boolean | undefined;
-  let summarySent = false;
+  let summaryTimer: NodeJS.Timeout | undefined;
+  let summaryChain: Promise<void> = Promise.resolve();
 
   async function refreshConfig(ctx: ExtensionContext): Promise<OrchestratorConfig> {
     config = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
@@ -294,19 +307,21 @@ export default function (pi: ExtensionAPI) {
                   token: childBudgetToken,
                 })
             : undefined
-          : async () => (budgetServer ? budgetServer.reserve() : true),
+          : async () => budgetServer?.reserve(),
         releaseBudget: isChild
           ? childBudgetAddress && childBudgetToken
-            ? () =>
+            ? (leaseId) =>
                 releaseBudget({
                   address: childBudgetAddress,
                   token: childBudgetToken,
+                  leaseId,
                 })
             : undefined
-          : async () => {
-              budgetServer?.release();
+          : async (leaseId) => {
+              budgetServer?.release(leaseId);
             },
         getConfig: () => loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted()),
+        onTreeChange: isChild ? () => scheduleSummaryToParent() : undefined,
         isSerial: () => {
           if (isChild) return parseSerialEnv(process.env) ? true : undefined;
           if (serialOverride !== undefined) return serialOverride;
@@ -318,12 +333,11 @@ export default function (pi: ExtensionAPI) {
     return manager;
   }
 
-  async function sendSummaryToParent(): Promise<void> {
-    if (!isChild || summarySent || !manager) return;
+  async function sendSummaryNow(): Promise<void> {
+    if (!isChild || !manager) return;
     const address = process.env[ENV_IPC]?.trim();
     const token = process.env[ENV_TOKEN]?.trim();
     if (!address || !token) return;
-    summarySent = true;
     try {
       await sendParentSummary({
         address,
@@ -333,6 +347,25 @@ export default function (pi: ExtensionAPI) {
     } catch {
       // Summary reporting is best-effort.
     }
+  }
+
+  function scheduleSummaryToParent(): void {
+    if (!isChild || !manager || summaryTimer) return;
+    summaryTimer = setTimeout(() => {
+      summaryTimer = undefined;
+      summaryChain = summaryChain.then(() => sendSummaryNow()).catch(() => {});
+    }, 100);
+    summaryTimer.unref?.();
+  }
+
+  async function sendSummaryToParentNow(): Promise<void> {
+    if (!isChild || !manager) return;
+    if (summaryTimer) {
+      clearTimeout(summaryTimer);
+      summaryTimer = undefined;
+    }
+    summaryChain = summaryChain.then(() => sendSummaryNow()).catch(() => {});
+    await summaryChain;
   }
 
   function serialStatusLabel(cfg: OrchestratorConfig): string {
@@ -403,16 +436,16 @@ export default function (pi: ExtensionAPI) {
       parameters: SpawnSubagentParams,
       defaultActive,
       executionMode: "sequential",
-      async execute(_toolCallId, params, _signal, onUpdate, ctx) {
+      async execute(_toolCallId, params, signal, onUpdate, ctx) {
         const task = typeof params.task === "string" ? params.task.trim() : "";
         if (!task) {
-          return textResult("A non-empty `task` description is required.", { status: "error" });
+          return errorResult("A non-empty `task` description is required.", { status: "error" });
         }
 
         const cfg = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
         const childDepth = depth + 1;
         if (childDepth > cfg.maxDepth) {
-          return textResult(
+          return errorResult(
             `Delegation blocked: child depth ${childDepth} exceeds maxDepth (${cfg.maxDepth}).`,
             { status: "depth_limit", depth: childDepth },
           );
@@ -426,6 +459,7 @@ export default function (pi: ExtensionAPI) {
         });
 
         const m = getManager(ctx);
+        const serial = effectiveSerial(cfg);
         const modelForProgress = resolveModelForDepth(
           cfg,
           childDepth,
@@ -438,15 +472,19 @@ export default function (pi: ExtensionAPI) {
               const now = Date.now();
               if (now - lastUpdate < 400) return;
               lastUpdate = now;
-              onUpdate({
-                content: [
-                  {
-                    type: "text",
-                    text: formatProgressLine(modelForProgress, elapsedMs, snap),
-                  },
-                ],
-                details: { status: "running", depth: childDepth },
-              });
+              try {
+                onUpdate({
+                  content: [
+                    {
+                      type: "text",
+                      text: formatProgressLine(modelForProgress, elapsedMs, snap),
+                    },
+                  ],
+                  details: { status: "running", depth: childDepth },
+                });
+              } catch {
+                // Ignore stale progress updates.
+              }
             }
           : undefined;
 
@@ -462,17 +500,21 @@ export default function (pi: ExtensionAPI) {
             model: params.model,
             thinking: isThinkingLevel(params.thinking) ? params.thinking : undefined,
             timeoutMs: params.timeoutMs,
+            signal,
             activeModel: ctx.model,
             parentThinking: ctx.thinkingLevel,
-            onProgress,
+            onProgress: serial ? onProgress : undefined,
           });
 
           if (result.event) {
-            return textResult(formatManagerEvent(result.event), {
+            const details = {
               childId: result.childId,
               depth: childDepth,
               status: result.event.type,
-            });
+            };
+            return eventIsError(result.event)
+              ? errorResult(formatManagerEvent(result.event), details)
+              : textResult(formatManagerEvent(result.event), details);
           }
           return textResult(
             formatManagerEvent({
@@ -484,7 +526,7 @@ export default function (pi: ExtensionAPI) {
             { childId: result.childId, depth: childDepth, status: "running" },
           );
         } catch (err) {
-          return textResult((err as Error).message, {
+          return errorResult((err as Error).message, {
             status: "error",
             depth: childDepth,
           });
@@ -505,28 +547,36 @@ export default function (pi: ExtensionAPI) {
       parameters: WaitSubagentParams,
       defaultActive,
       executionMode: "sequential",
-      async execute(_toolCallId, params, _signal, onUpdate, ctx) {
+      async execute(_toolCallId, params, signal, onUpdate, ctx) {
         const m = getManager(ctx);
         const interval = onUpdate
           ? setInterval(() => {
               const list = m.list();
-              onUpdate({
-                content: [{ type: "text", text: formatSubagentList(list) }],
-                details: { status: "waiting", active: list.length },
-              });
+              try {
+                onUpdate({
+                  content: [{ type: "text", text: formatSubagentList(list) }],
+                  details: { status: "waiting", active: list.length },
+                });
+              } catch {
+                // Ignore stale progress updates.
+              }
             }, 500)
           : undefined;
         try {
           const event = await m.waitForEvent({
             childId: params.childId,
             timeoutMs: params.timeoutMs,
+            signal,
           });
-          return textResult(formatManagerEvent(event), {
+          const details = {
             status: event.type,
             ...(params.childId ? { childId: params.childId } : {}),
-          });
+          };
+          return eventIsError(event)
+            ? errorResult(formatManagerEvent(event), details)
+            : textResult(formatManagerEvent(event), details);
         } catch (err) {
-          return textResult((err as Error).message, { status: "error" });
+          return errorResult((err as Error).message, { status: "error" });
         } finally {
           if (interval) clearInterval(interval);
         }
@@ -543,7 +593,7 @@ export default function (pi: ExtensionAPI) {
       parameters: AnswerSubagentParams,
       defaultActive,
       executionMode: "sequential",
-      async execute(_toolCallId, params, _signal, onUpdate, ctx) {
+      async execute(_toolCallId, params, signal, onUpdate, ctx) {
         const cfg = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
         const serial = effectiveSerial(cfg);
         const m = getManager(ctx);
@@ -551,26 +601,36 @@ export default function (pi: ExtensionAPI) {
           onUpdate && serial
             ? setInterval(() => {
                 const list = m.list();
-                onUpdate({
-                  content: [{ type: "text", text: formatSubagentList(list) }],
-                  details: { status: "waiting", active: list.length },
-                });
+                try {
+                  onUpdate({
+                    content: [{ type: "text", text: formatSubagentList(list) }],
+                    details: { status: "waiting", active: list.length },
+                  });
+                } catch {
+                  // Ignore stale progress updates.
+                }
               }, 500)
             : undefined;
         try {
-          const result = await m.answer(params.childId, params.answer, { wait: serial });
+          const result = await m.answer(params.childId, params.answer, {
+            wait: serial,
+            signal,
+          });
           if (result.event) {
-            return textResult(formatManagerEvent(result.event), {
+            const details = {
               childId: params.childId,
               status: result.event.type,
-            });
+            };
+            return eventIsError(result.event)
+              ? errorResult(formatManagerEvent(result.event), details)
+              : textResult(formatManagerEvent(result.event), details);
           }
           return textResult(`Answer delivered to subagent ${params.childId}.`, {
             childId: params.childId,
             status: "answered",
           });
         } catch (err) {
-          return textResult((err as Error).message, {
+          return errorResult((err as Error).message, {
             childId: params.childId,
             status: "error",
           });
@@ -616,7 +676,7 @@ export default function (pi: ExtensionAPI) {
             status: result.status,
           });
         } catch (err) {
-          return textResult((err as Error).message, {
+          return errorResult((err as Error).message, {
             childId: params.childId,
             status: "error",
           });
@@ -707,7 +767,7 @@ export default function (pi: ExtensionAPI) {
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         const question = typeof params.question === "string" ? params.question.trim() : "";
         if (!question) {
-          return textResult("A non-empty `question` is required.", { status: "error" });
+          return errorResult("A non-empty `question` is required.", { status: "error" });
         }
         if (!ctx.hasUI) {
           return textResult(
@@ -715,7 +775,7 @@ export default function (pi: ExtensionAPI) {
             { status: "no_ui" },
           );
         }
-        const title = formatQuestionForUser(question, params.context, params.options);
+        const title = formatQuestionForUser(question, params.context);
         try {
           let answer: string | undefined;
           if (params.options && params.options.length > 0) {
@@ -741,7 +801,7 @@ export default function (pi: ExtensionAPI) {
             answer: clipped,
           });
         } catch (err) {
-          return textResult(`Failed to ask user: ${(err as Error).message}`, {
+          return errorResult(`Failed to ask user: ${(err as Error).message}`, {
             status: "error",
           });
         }
@@ -767,12 +827,12 @@ export default function (pi: ExtensionAPI) {
       async execute(_toolCallId, params, signal, _onUpdate, _ctx) {
         const question = typeof params.question === "string" ? params.question.trim() : "";
         if (!question) {
-          return textResult("A non-empty `question` is required.", { status: "error" });
+          return errorResult("A non-empty `question` is required.", { status: "error" });
         }
         const address = process.env[ENV_IPC]?.trim();
         const token = process.env[ENV_TOKEN]?.trim();
         if (!address || !token) {
-          return textResult(
+          return errorResult(
             "ask_parent is unavailable: missing orchestrator IPC configuration.",
             { status: "error" },
           );
@@ -792,9 +852,10 @@ export default function (pi: ExtensionAPI) {
             answer: clipped,
           });
         } catch (err) {
-          return textResult(`ask_parent failed: ${(err as Error).message}`, {
-            status: "error",
-          });
+          return errorResult(
+            `ask_parent failed: ${(err as Error).message}. Stop and report the blocker to your parent.`,
+            { status: "error" },
+          );
         }
       },
     });
@@ -810,7 +871,11 @@ export default function (pi: ExtensionAPI) {
     modeEnabled = false;
     savedTools = undefined;
     serialOverride = undefined;
-    summarySent = false;
+    if (summaryTimer) {
+      clearTimeout(summaryTimer);
+      summaryTimer = undefined;
+    }
+    summaryChain = Promise.resolve();
     if (isChild) return;
 
     let persisted: PersistedMode | undefined;
@@ -841,11 +906,11 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("agent_end", async () => {
-    if (isChild) await sendSummaryToParent();
+    if (isChild) await sendSummaryToParentNow();
   });
 
   pi.on("session_shutdown", async () => {
-    if (isChild) await sendSummaryToParent();
+    if (isChild) await sendSummaryToParentNow();
     if (manager) {
       await manager.disposeAll();
       manager = undefined;

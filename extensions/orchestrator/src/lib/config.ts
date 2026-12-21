@@ -3,6 +3,7 @@
  * resolution for the orchestrator extension.
  */
 
+import { join } from "node:path";
 import {
   DEFAULT_MAX_CHILDREN,
   DEFAULT_MAX_TOTAL_AGENTS,
@@ -95,6 +96,14 @@ export const DEFAULT_CONFIG: OrchestratorConfig = {
   childExtensions: [],
   defaultEnabled: false,
 };
+
+export function expandHomePath(value: string, home: string): string {
+  if (value === "~") return home;
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    return join(home, value.slice(2));
+  }
+  return value;
+}
 
 export function isThinkingLevel(value: unknown): value is ThinkingLevel {
   return typeof value === "string" && (THINKING_LEVELS as readonly string[]).includes(value);

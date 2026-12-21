@@ -114,7 +114,10 @@ export class WorkerEventStream {
 
       const usage = msg.usage as Record<string, unknown> | undefined;
       if (usage && typeof usage === "object") {
-        const inp = (Number(usage.input) || 0) + (Number(usage.cacheRead) || 0);
+        const inp =
+          (Number(usage.input) || 0) +
+          (Number(usage.cacheRead) || 0) +
+          (Number(usage.cacheWrite) || 0);
         const out = Number(usage.output) || 0;
         const reas = Number(usage.reasoning) || 0;
         this.inputTokens += inp;

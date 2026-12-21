@@ -316,16 +316,17 @@ export interface BudgetServer {
   port: number;
   readonly maxAgents: number;
   remaining(): number;
-  reserve(): boolean;
-  release(): void;
+  reserve(): string | undefined;
+  release(leaseId: string): void;
   close(): Promise<void>;
 }
 
 /** Root-side shared budget server limiting total spawned agents across the tree. */
 export async function startBudgetServer(options: BudgetServerOptions): Promise<BudgetServer> {
   const connections = new Set<Socket>();
-  let remaining = Math.max(0, Math.trunc(options.maxAgents));
-  const maxAgents = remaining;
+  const maxAgents = Math.max(0, Math.trunc(options.maxAgents));
+  const leases = new Set<string>();
+  let leaseCounter = 0;
 
   const server: Server = createServer((socket) => {
     connections.add(socket);
@@ -344,19 +345,21 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
         return;
       }
       if (raw.type === "reserve" && typeof raw.id === "string") {
-        const granted = remaining > 0;
-        if (granted) remaining--;
+        const granted = leases.size < maxAgents;
+        if (granted) leases.add(raw.id);
         socket.write(
           serializeJsonLine({
             type: "reserved",
             id: raw.id,
             granted,
-            remaining,
+            leaseId: granted ? raw.id : undefined,
+            remaining: maxAgents - leases.size,
           }),
         );
       } else if (raw.type === "release") {
-        remaining = Math.min(maxAgents, remaining + 1);
-        socket.write(serializeJsonLine({ type: "released", id: raw.id }));
+        const released =
+          typeof raw.leaseId === "string" && leases.delete(raw.leaseId);
+        socket.write(serializeJsonLine({ type: "released", id: raw.id, released }));
       }
     };
 
@@ -385,14 +388,15 @@ export async function startBudgetServer(options: BudgetServerOptions): Promise<B
     address: `127.0.0.1:${addressInfo.port}`,
     port: addressInfo.port,
     maxAgents,
-    remaining: () => remaining,
+    remaining: () => maxAgents - leases.size,
     reserve: () => {
-      if (remaining <= 0) return false;
-      remaining--;
-      return true;
+      if (leases.size >= maxAgents) return undefined;
+      const leaseId = `lease_${++leaseCounter}_${Math.random().toString(36).slice(2)}`;
+      leases.add(leaseId);
+      return leaseId;
     },
-    release: () => {
-      remaining = Math.min(maxAgents, remaining + 1);
+    release: (leaseId: string) => {
+      leases.delete(leaseId);
     },
     async close(): Promise<void> {
       for (const socket of connections) socket.destroy();
@@ -409,8 +413,8 @@ export interface ReserveBudgetOptions {
 }
 
 /** Child-side request for one agent permit from the root budget server. */
-export function reserveBudget(options: ReserveBudgetOptions): Promise<boolean> {
-  return new Promise<boolean>((resolve, reject) => {
+export function reserveBudget(options: ReserveBudgetOptions): Promise<string | undefined> {
+  return new Promise<string | undefined>((resolve, reject) => {
     const parsed = parseAddress(options.address);
     if (!parsed) {
       reject(new Error(`Invalid orchestrator budget address: ${options.address}`));
@@ -420,12 +424,12 @@ export function reserveBudget(options: ReserveBudgetOptions): Promise<boolean> {
     const socket = createConnection({ host: parsed.host, port: parsed.port });
     const decoder = new JsonLineDecoder();
     let settled = false;
-    const finish = (error: Error | undefined, granted?: boolean) => {
+    const finish = (error: Error | undefined, leaseId?: string) => {
       if (settled) return;
       settled = true;
       socket.destroy();
       if (error) reject(error);
-      else resolve(granted === true);
+      else resolve(leaseId);
     };
     socket.setEncoding("utf8");
     socket.on("connect", () => {
@@ -436,7 +440,12 @@ export function reserveBudget(options: ReserveBudgetOptions): Promise<boolean> {
       for (const raw of decoder.push(chunk)) {
         if (!isRecord(raw)) continue;
         if (raw.type === "reserved" && raw.id === id) {
-          finish(undefined, raw.granted === true);
+          finish(
+            undefined,
+            raw.granted === true && typeof raw.leaseId === "string"
+              ? raw.leaseId
+              : undefined,
+          );
         }
       }
     });
@@ -448,6 +457,7 @@ export function reserveBudget(options: ReserveBudgetOptions): Promise<boolean> {
 export interface ReleaseBudgetOptions {
   address: string;
   token: string;
+  leaseId: string;
 }
 
 /** Child-side refund for a reserved permit that failed before the child started. */
@@ -472,7 +482,9 @@ export function releaseBudget(options: ReleaseBudgetOptions): Promise<void> {
     socket.setEncoding("utf8");
     socket.on("connect", () => {
       socket.write(serializeJsonLine({ type: "hello", token: options.token }));
-      socket.write(serializeJsonLine({ type: "release", id }));
+      socket.write(
+        serializeJsonLine({ type: "release", id, leaseId: options.leaseId }),
+      );
     });
     socket.on("data", (chunk: string) => {
       for (const raw of decoder.push(chunk)) {

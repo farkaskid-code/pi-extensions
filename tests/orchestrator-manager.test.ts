@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChildAgentOptions } from "../extensions/orchestrator/src/lib/child.ts";
+import type { WorkerSnapshot } from "../extensions/orchestrator/src/lib/events.ts";
 import {
   DEFAULT_CONFIG,
   mergeOrchestratorConfig,
@@ -24,6 +25,8 @@ class FakeChild implements ChildHandle {
   pending: ChildQuestion[] = [];
   delegation: ChildSummary[] | undefined;
   lastCancelReason: string | undefined;
+  disposed = false;
+  progressCallback: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined;
   private questionCounter = 0;
 
   constructor(options: ChildAgentOptions) {
@@ -34,6 +37,9 @@ class FakeChild implements ChildHandle {
   async start(): Promise<void> {
     if (this.options.task.includes("fail-start")) {
       throw new Error("simulated start failure");
+    }
+    if (this.options.task.includes("slow-start")) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
     }
     if (this.options.task.includes("ask-on-start")) {
       setTimeout(() => this.ask("What should I do?"), 0);
@@ -57,9 +63,16 @@ class FakeChild implements ChildHandle {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
     if (this.status === "running" || this.status === "waiting_for_answer") {
       this.status = "cancelled";
     }
+  }
+
+  setProgressCallback(
+    callback: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined,
+  ): void {
+    this.progressCallback = callback;
   }
 
   getStatus(): ChildStatus {
@@ -270,7 +283,7 @@ describe("SubagentManager", () => {
 
   it("rejects spawn when the shared agent budget is exhausted", async () => {
     const { manager } = makeManager({}, false, {
-      reserveBudget: async () => false,
+      reserveBudget: async () => undefined,
     });
     await expect(manager.spawn({ task: "work", depth: 1 })).rejects.toThrow(
       /Total agent budget exhausted/,
@@ -332,17 +345,17 @@ describe("SubagentManager", () => {
   });
 
   it("refunds a reserved budget permit when child startup fails", async () => {
-    let released = 0;
+    let releasedLease: string | undefined;
     const { manager } = makeManager({}, false, {
-      reserveBudget: async () => true,
-      releaseBudget: async () => {
-        released++;
+      reserveBudget: async () => "lease-1",
+      releaseBudget: async (leaseId) => {
+        releasedLease = leaseId;
       },
     });
     await expect(manager.spawn({ task: "fail-start", depth: 1 })).rejects.toThrow(
       /simulated start failure/,
     );
-    expect(released).toBe(1);
+    expect(releasedLease).toBe("lease-1");
   });
 
   it("serializes concurrent spawn calls so limits are not raced", async () => {
@@ -375,6 +388,7 @@ describe("SubagentManager", () => {
         toolCalls: 1,
       },
     ];
+    expect(manager.listAll()[0].delegation?.[0].childId).toBe("s1.1");
     child.complete("done");
     await manager.waitForEvent();
     expect(manager.list()).toHaveLength(0);
@@ -382,5 +396,78 @@ describe("SubagentManager", () => {
     expect(all).toHaveLength(1);
     expect(all[0].status).toBe("completed");
     expect(all[0].delegation?.[0].childId).toBe("s1.1");
+  });
+
+  it("aborts a wait when the signal is aborted", async () => {
+    const { manager } = makeManager();
+    await manager.spawn({ task: "work", depth: 1 });
+    const controller = new AbortController();
+    const wait = manager.waitForEvent({ signal: controller.signal });
+    setTimeout(() => controller.abort(), 10);
+    await expect(wait).rejects.toThrow(/Wait aborted/);
+  });
+
+  it("aborts a serial spawn and cancels the started child", async () => {
+    const { manager, children } = makeManager({ serial: true }, true);
+    const controller = new AbortController();
+    const spawn = manager.spawn({
+      task: "slow-start",
+      depth: 1,
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 5);
+    await expect(spawn).rejects.toThrow(/Spawn aborted/);
+    expect(children[0].getStatus()).toBe("cancelled");
+  });
+
+  it("disposes children added by an in-flight spawn during disposeAll", async () => {
+    const { manager, children } = makeManager();
+    const spawn = manager.spawn({ task: "slow-start", depth: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await manager.disposeAll();
+    await expect(spawn).rejects.toThrow(/Manager disposed/);
+    expect(children[0].disposed).toBe(true);
+  });
+
+  it("notifies onTreeChange for spawn, question, and completion", async () => {
+    let changes = 0;
+    const { manager, children } = makeManager({}, false, {
+      onTreeChange: () => {
+        changes++;
+      },
+    });
+    await manager.spawn({ task: "work", depth: 1 });
+    children[0].ask("question");
+    await manager.waitForEvent();
+    children[0].complete("done");
+    await manager.waitForEvent();
+    expect(changes).toBeGreaterThanOrEqual(3);
+  });
+
+  it("scopes progress callbacks to serial waits", async () => {
+    const parallel = makeManager();
+    await parallel.manager.spawn({
+      task: "work",
+      depth: 1,
+      onProgress: () => {},
+    });
+    expect(parallel.children[0].progressCallback).toBeUndefined();
+
+    const serial = makeManager({ serial: true }, true);
+    const spawned = await serial.manager.spawn({
+      task: "ask-on-start",
+      depth: 1,
+      onProgress: () => {},
+    });
+    expect(spawned.event?.type).toBe("question");
+    expect(serial.children[0].progressCallback).toBeUndefined();
+  });
+
+  it("reports completed children as not active when answering", async () => {
+    const { manager, children } = makeManager();
+    await manager.spawn({ task: "work", depth: 1 });
+    children[0].complete("done");
+    await manager.waitForEvent();
+    await expect(manager.answer("s1", "late")).rejects.toThrow(/not active/);
   });
 });

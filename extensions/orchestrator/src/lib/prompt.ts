@@ -13,7 +13,6 @@ import {
 import type {
   ChildEvent,
   ChildQuestion,
-  ChildResult,
   ChildStatus,
   ChildSummary,
   ManagerEvent,
@@ -195,11 +194,9 @@ export function formatProgressLine(
   model: string | undefined,
   elapsedMs: number,
   snap: WorkerSnapshot,
-  queued = false,
 ): string {
   const label = shortModelName(model);
   const secs = Math.max(0, Math.round(elapsedMs / 1000));
-  if (queued) return `subagent (${label}): queued (${secs}s)…`;
   const activity = snap.lastTool ? `: ${snap.lastTool}` : ": starting…";
   const stats =
     snap.toolCalls > 0
@@ -406,8 +403,4 @@ export function formatQuestionForUser(
 
 export function clipAnswer(answer: string): string {
   return truncateText(answer, MAX_ANSWER_CHARS);
-}
-
-export function formatChildResultFromResult(result: ChildResult): string {
-  return result.text;
 }

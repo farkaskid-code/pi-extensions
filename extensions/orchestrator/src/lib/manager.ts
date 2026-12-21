@@ -30,6 +30,9 @@ export interface ChildHandle {
   getStatus(): ChildStatus;
   getPendingQuestions(): ChildQuestion[];
   getSummary(): ChildSummary;
+  setProgressCallback?: (
+    callback: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined,
+  ) => void;
 }
 
 export interface ManagerOptions {
@@ -41,10 +44,12 @@ export interface ManagerOptions {
   isSerial: () => boolean | undefined;
   /** Hierarchical ID prefix for children (e.g. "s1" -> "s1.1"). */
   idPrefix?: string;
-  /** Optional shared total-agent budget reservation. */
-  reserveBudget?: () => Promise<boolean>;
+  /** Optional shared total-agent budget reservation; returns a lease id. */
+  reserveBudget?: () => Promise<string | undefined>;
   /** Optional refund when a reserved spawn fails before the child starts. */
-  releaseBudget?: () => Promise<void>;
+  releaseBudget?: (leaseId: string) => Promise<void>;
+  /** Called when the child tree changes (spawn/question/completion/cancel). */
+  onTreeChange?: () => void;
   /** Test seam: override child construction. */
   createChild?: (options: ChildAgentOptions) => ChildHandle;
 }
@@ -62,6 +67,7 @@ export interface SpawnRequest {
   model?: string;
   thinking?: ThinkingLevel;
   timeoutMs?: number;
+  signal?: AbortSignal;
   activeModel?: { provider?: string; id?: string };
   parentThinking?: ThinkingLevel;
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
@@ -99,6 +105,7 @@ export class SubagentManager {
   private readonly waiters = new Set<() => void>();
   private counter = 0;
   private spawnedCount = 0;
+  private disposed = false;
   private spawnQueue: Promise<void> = Promise.resolve();
 
   constructor(options: ManagerOptions) {
@@ -122,6 +129,8 @@ export class SubagentManager {
   }
 
   private async spawnUnlocked(request: SpawnRequest): Promise<SpawnResult> {
+    if (this.disposed) throw new Error("Manager disposed.");
+    if (request.signal?.aborted) throw new Error("Spawn aborted.");
     const task = request.task.trim();
     if (!task) throw new Error("A non-empty `task` description is required.");
     if (!Number.isInteger(request.depth) || request.depth < 1) {
@@ -166,21 +175,26 @@ export class SubagentManager {
       );
     }
 
+    if (request.signal?.aborted) throw new Error("Spawn aborted.");
+
     if (config.healthUrl) {
       await checkHealth(config.healthUrl);
     }
 
-    let budgetReserved = false;
+    if (request.signal?.aborted) throw new Error("Spawn aborted.");
+
+    let budgetLease: string | undefined;
     if (this.options.reserveBudget) {
-      const granted = await this.options.reserveBudget();
-      if (!granted) {
+      const lease = await this.options.reserveBudget();
+      if (!lease) {
         throw new Error("Total agent budget exhausted; cannot spawn another subagent.");
       }
-      budgetReserved = true;
+      budgetLease = lease;
     }
 
     let childStarted = false;
     try {
+      if (request.signal?.aborted) throw new Error("Spawn aborted.");
       const model = resolveModelForDepth(
         config,
         request.depth,
@@ -219,12 +233,15 @@ export class SubagentManager {
         childExtensions: config.childExtensions,
         debugDir: config.debugDir,
         onEvent: (event) => this.enqueue(event),
-        onProgress: request.onProgress,
       });
+
+      if (this.disposed) throw new Error("Manager disposed.");
+      if (request.signal?.aborted) throw new Error("Spawn aborted.");
 
       this.children.set(childId, child);
       this.allSummaries.set(childId, child.getSummary());
       this.spawnedCount++;
+      this.notifyTreeChange();
       try {
         await child.start();
         childStarted = true;
@@ -233,17 +250,49 @@ export class SubagentManager {
         this.queues.delete(childId);
         this.allSummaries.delete(childId);
         this.spawnedCount = Math.max(0, this.spawnedCount - 1);
+        this.notifyTreeChange();
         throw err;
       }
 
+      if (this.disposed) {
+        await child.dispose().catch(() => {});
+        this.children.delete(childId);
+        this.queues.delete(childId);
+        this.allSummaries.set(childId, child.getSummary());
+        this.notifyTreeChange();
+        throw new Error("Manager disposed.");
+      }
+      if (request.signal?.aborted) {
+        await child.cancel("Spawn aborted").catch(() => {});
+        this.children.delete(childId);
+        this.queues.delete(childId);
+        this.allSummaries.set(childId, child.getSummary());
+        this.notifyTreeChange();
+        throw new Error("Spawn aborted.");
+      }
+
       if (serial) {
-        const event = await this.waitForEvent({ childId });
-        return { childId, event };
+        child.setProgressCallback?.(request.onProgress);
+        try {
+          const event = await this.waitForEvent({ childId, signal: request.signal });
+          return { childId, event };
+        } catch (err) {
+          if (request.signal?.aborted) {
+            await child.cancel("Spawn aborted").catch(() => {});
+            this.children.delete(childId);
+            this.queues.delete(childId);
+            this.allSummaries.set(childId, child.getSummary());
+            this.notifyTreeChange();
+          }
+          throw err;
+        } finally {
+          child.setProgressCallback?.(undefined);
+        }
       }
       return { childId };
     } catch (err) {
-      if (budgetReserved && !childStarted && this.options.releaseBudget) {
-        await this.options.releaseBudget().catch(() => {});
+      if (budgetLease && !childStarted && this.options.releaseBudget) {
+        await this.options.releaseBudget(budgetLease).catch(() => {});
       }
       throw err;
     }
@@ -252,10 +301,17 @@ export class SubagentManager {
   async answer(
     childId: string,
     answer: string,
-    opts: { wait?: boolean } = {},
+    opts: { wait?: boolean; signal?: AbortSignal } = {},
   ): Promise<AnswerResult> {
+    if (opts.signal?.aborted) throw new Error("Answer aborted.");
     const child = this.children.get(childId);
-    if (!child) throw new Error(`Unknown subagent: ${childId}`);
+    if (!child) {
+      const summary = this.allSummaries.get(childId);
+      if (summary) {
+        throw new Error(`Subagent ${childId} is not active (status: ${summary.status}).`);
+      }
+      throw new Error(`Unknown subagent: ${childId}`);
+    }
     const pending = child.getPendingQuestions();
     if (pending.length === 0) {
       throw new Error(`Subagent ${childId} has no pending question.`);
@@ -263,14 +319,17 @@ export class SubagentManager {
     const ok = child.answer(pending[0].id, answer);
     if (!ok) throw new Error(`Failed to deliver answer to subagent ${childId}.`);
     if (opts.wait) {
-      const event = await this.waitForEvent({ childId });
+      const event = await this.waitForEvent({ childId, signal: opts.signal });
       return { childId, event };
     }
     return { childId };
   }
 
-  async waitForEvent(opts: { childId?: string; timeoutMs?: number } = {}): Promise<ManagerEvent> {
-    const { childId } = opts;
+  async waitForEvent(
+    opts: { childId?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<ManagerEvent> {
+    const { childId, signal } = opts;
+    if (signal?.aborted) throw new Error("Wait aborted.");
     if (childId && !this.children.has(childId)) {
       const cached = this.results.get(childId);
       if (cached) return this.terminalEvent(cached);
@@ -284,6 +343,7 @@ export class SubagentManager {
     const deadline = waitTimeoutMs !== undefined ? Date.now() + waitTimeoutMs : undefined;
 
     while (true) {
+      if (signal?.aborted) throw new Error("Wait aborted.");
       const event = this.takeEvent(childId);
       if (event) return event;
 
@@ -310,7 +370,8 @@ export class SubagentManager {
       if (remaining !== undefined && remaining <= 0) {
         return { type: "timeout_wait", active: this.list() };
       }
-      await this.waitForNotification(remaining);
+      await this.waitForNotification(remaining, signal);
+      if (signal?.aborted) throw new Error("Wait aborted.");
     }
   }
 
@@ -320,7 +381,11 @@ export class SubagentManager {
 
   /** All children spawned by this agent, including completed ones and delegation subtrees. */
   listAll(): ChildSummary[] {
-    return [...this.allSummaries.values()];
+    const out = new Map(this.allSummaries);
+    for (const [id, child] of this.children) {
+      out.set(id, child.getSummary());
+    }
+    return [...out.values()];
   }
 
   async cancel(childId: string, reason?: string): Promise<ChildResult> {
@@ -338,10 +403,12 @@ export class SubagentManager {
     this.children.delete(childId);
     this.queues.delete(childId);
     this.notify();
+    this.notifyTreeChange();
     return result;
   }
 
   async disposeAll(): Promise<void> {
+    this.disposed = true;
     const children = [...this.children.values()];
     this.children.clear();
     this.notify();
@@ -352,13 +419,13 @@ export class SubagentManager {
 
   private enqueue(event: ChildEvent): void {
     const child = this.children.get(event.childId);
-    if (child) {
-      const summary = child.getSummary();
-      if (event.type !== "question" && event.result.delegation) {
-        summary.delegation = event.result.delegation;
-      }
-      this.allSummaries.set(event.childId, summary);
+    if (!child) return;
+    const summary = child.getSummary();
+    if (event.type !== "question" && event.result.delegation) {
+      summary.delegation = event.result.delegation;
     }
+    this.allSummaries.set(event.childId, summary);
+    this.notifyTreeChange();
     if (event.type === "question") {
       const queue = this.queues.get(event.childId) ?? [];
       queue.push(event);
@@ -419,13 +486,21 @@ export class SubagentManager {
     }
   }
 
+  private notifyTreeChange(): void {
+    try {
+      this.options.onTreeChange?.();
+    } catch {
+      // Tree-change notifications are best-effort.
+    }
+  }
+
   private notify(): void {
     const waiters = [...this.waiters];
     this.waiters.clear();
     for (const resolve of waiters) resolve();
   }
 
-  private waitForNotification(timeoutMs?: number): Promise<void> {
+  private waitForNotification(timeoutMs?: number, signal?: AbortSignal): Promise<void> {
     return new Promise<void>((resolve) => {
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
@@ -433,10 +508,12 @@ export class SubagentManager {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
         this.waiters.delete(done);
         resolve();
       };
       this.waiters.add(done);
+      signal?.addEventListener("abort", done, { once: true });
       if (timeoutMs !== undefined) {
         timer = setTimeout(done, timeoutMs);
       }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CONFIG,
   envConfigPatch,
+  expandHomePath,
   isThinkingLevel,
   isThinkingSetting,
   mergeOrchestratorConfig,
@@ -233,6 +234,13 @@ describe("depth, serial, model, and thinking resolution", () => {
     expect(
       resolveChildMaxDepth({ childDepth: 1, configMaxDepth: 3, maxDepth: Number.NaN }),
     ).toBe(3);
+  });
+
+  it("expands leading ~ in paths", () => {
+    expect(expandHomePath("~/orch-debug", "/home/user")).toBe("/home/user/orch-debug");
+    expect(expandHomePath("~", "/home/user")).toBe("/home/user");
+    expect(expandHomePath("/tmp/orch-debug", "/home/user")).toBe("/tmp/orch-debug");
+    expect(expandHomePath("relative/path", "/home/user")).toBe("relative/path");
   });
 
   it("validates thinking levels and settings", () => {
