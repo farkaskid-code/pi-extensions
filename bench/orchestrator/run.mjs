@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -84,6 +84,8 @@ const REVIEW_PROMPT = `Perform a thorough, READ-ONLY code review of this reposit
 
 Review every extension under \`extensions/\` (ui-changes, guard, lsp-diag, delegate, orchestrator, prompt-calibration, awareness) plus root configuration and tests. Read the source and relevant tests. Look for correctness bugs, edge cases, error handling gaps, security/trust issues, lifecycle/race issues, and violations of AGENTS.md conventions.
 
+Prefer one reviewer per extension so each review stays focused and finishes within its time budget.
+
 Return your final answer with a fenced JSON block using this schema:
 
 \`\`\`json
@@ -155,8 +157,8 @@ const SUITES = {
       maxDepth: 2,
       maxConcurrency: 2,
       maxChildren: 8,
-      maxTotalAgents: 10,
-      timeoutMs: 1200000,
+      maxTotalAgents: 12,
+      timeoutMs: 3600000,
       serial: false,
     },
   },
@@ -185,6 +187,7 @@ function parseArgs(argv) {
     defaultChildContextBudget: 0,
     serial: undefined,
     maxConcurrency: undefined,
+    progress: true,
     out: RESULTS_DIR,
     keep: false,
   };
@@ -203,6 +206,7 @@ function parseArgs(argv) {
     else if (a === "--serial") opts.serial = true;
     else if (a === "--parallel") opts.serial = false;
     else if (a === "--max-concurrency") opts.maxConcurrency = Number(argv[++i]);
+    else if (a === "--quiet") opts.progress = false;
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--keep") opts.keep = true;
     else throw new Error(`unknown arg: ${a}`);
@@ -259,7 +263,199 @@ function killTree(child, signal = "SIGTERM") {
   }
 }
 
-function runProcess({ command, args, cwd, env, timeoutMs }) {
+function summarizeToolArgs(name, args = {}) {
+  if (name === "spawn_subagent") {
+    const title = args.title ? ` "${args.title}"` : "";
+    const task = String(args.task ?? "").replace(/\s+/g, " ").slice(0, 80);
+    return `${title} ${task}`.trim();
+  }
+  if (name === "wait_subagent") return args.childId ? `child=${args.childId}` : "any child";
+  if (name === "answer_subagent") return `child=${args.childId}`;
+  if (name === "cancel_subagent") return `child=${args.childId}`;
+  if (name === "list_subagents") return args.recursive ? "recursive" : "";
+  if (name === "ask_user") return String(args.question ?? "").slice(0, 80);
+  if (name === "read" || name === "write" || name === "edit") return String(args.path ?? "");
+  if (name === "bash") return String(args.command ?? "").replace(/\s+/g, " ").slice(0, 80);
+  if (name === "grep" || name === "find") return String(args.pattern ?? "");
+  return JSON.stringify(args).slice(0, 80);
+}
+
+async function readTail(filePath, maxBytes = 65536) {
+  const handle = await open(filePath, "r");
+  try {
+    const info = await handle.stat();
+    const start = Math.max(0, info.size - maxBytes);
+    const length = info.size - start;
+    if (length <= 0) return "";
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, start);
+    return buffer.toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+function createProgressReporter({ debugDir, arm }) {
+  const started = Date.now();
+  const print = (msg) => console.log(`[${((Date.now() - started) / 1000).toFixed(0)}s] ${msg}`);
+  let topBuffer = "";
+  let topTurns = 0;
+  let topToolCalls = 0;
+  const childOffsets = new Map();
+  const childActive = new Map();
+  const lastActivity = new Map();
+
+  function handleTopLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let ev;
+    try {
+      ev = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (ev.type === "tool_execution_start") {
+      topToolCalls++;
+      print(`[top] tool ${ev.toolName} ${summarizeToolArgs(ev.toolName, ev.args)}`);
+    } else if (ev.type === "tool_execution_end") {
+      let text = "";
+      try {
+        text = ev.result?.content?.[0]?.text ?? "";
+      } catch {
+        // ignore
+      }
+      print(
+        `[top] ${ev.toolName} done${ev.isError ? " ERROR" : ""}: ${String(text).replace(/\s+/g, " ").slice(0, 220)}`,
+      );
+    } else if (ev.type === "message_end" && ev.message?.role === "assistant") {
+      topTurns++;
+      const texts = (ev.message.content ?? [])
+        .filter((b) => b?.type === "text" && typeof b.text === "string")
+        .map((b) => b.text);
+      if (texts.length > 0) {
+        print(`[top] assistant: ${texts.join(" ").replace(/\s+/g, " ").slice(0, 240)}`);
+      }
+    } else if (ev.type === "compaction_end") {
+      print(`[top] compaction ${ev.aborted ? "aborted" : "done"}`);
+    } else if (ev.type === "agent_settled") {
+      print(`[top] settled aborted=${ev.aborted === true}`);
+    } else if (ev.type === "error") {
+      print(`[top] error: ${String(ev.message ?? "").slice(0, 200)}`);
+    }
+  }
+
+  function onStdout(chunk) {
+    topBuffer += chunk;
+    while (true) {
+      const nl = topBuffer.indexOf("\n");
+      if (nl === -1) break;
+      const line = topBuffer.slice(0, nl);
+      topBuffer = topBuffer.slice(nl + 1);
+      handleTopLine(line);
+    }
+  }
+
+  function onStderr(chunk) {
+    const text = chunk.trim();
+    if (text) print(`[stderr] ${text.replace(/\s+/g, " ").slice(0, 200)}`);
+  }
+
+  async function pollChildren() {
+    if (!existsSync(debugDir)) return;
+    let files;
+    try {
+      files = await readdir(debugDir);
+    } catch {
+      return;
+    }
+    for (const file of files) {
+      if (!file.endsWith(".events.jsonl")) continue;
+      const filePath = path.join(debugDir, file);
+      let text;
+      try {
+        text = await readFile(filePath, "utf8");
+      } catch {
+        continue;
+      }
+      const offset = childOffsets.get(file) ?? 0;
+      if (text.length <= offset) continue;
+      const fresh = text.slice(offset);
+      childOffsets.set(file, text.length);
+      for (const line of fresh.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        let ev;
+        try {
+          ev = JSON.parse(trimmed);
+        } catch {
+          continue;
+        }
+        const childId = ev.childId ?? file.replace(".events.jsonl", "");
+        if (ev.type === "spawn") {
+          childActive.set(childId, ev.title ?? "");
+          print(`[child ${childId}] spawn "${ev.title ?? ""}"`);
+        } else if (ev.type === "finish") {
+          childActive.delete(childId);
+          print(
+            `[child ${childId}] finish status=${ev.status} exit=${ev.exitCode} elapsed=${Math.round((ev.elapsedMs ?? 0) / 1000)}s turns=${ev.turns} tools=${ev.toolCalls}`,
+          );
+        } else if (ev.type === "timeout") {
+          print(`[child ${childId}] timeout`);
+        } else if (ev.type === "cancel") {
+          print(`[child ${childId}] cancel: ${ev.reason ?? ""}`);
+        }
+      }
+    }
+    for (const childId of childActive.keys()) {
+      const jsonlPath = path.join(debugDir, `${childId}.jsonl`);
+      if (!existsSync(jsonlPath)) continue;
+      let tail;
+      try {
+        tail = await readTail(jsonlPath);
+      } catch {
+        continue;
+      }
+      let lastTool = "";
+      for (const line of tail.split("\n")) {
+        if (!line.includes('"tool_execution_start"')) continue;
+        try {
+          const ev = JSON.parse(line);
+          if (ev.type === "tool_execution_start") {
+            lastTool = `${ev.toolName} ${summarizeToolArgs(ev.toolName, ev.args)}`;
+          }
+        } catch {
+          // ignore partial line
+        }
+      }
+      if (lastTool && lastActivity.get(childId) !== lastTool) {
+        lastActivity.set(childId, lastTool);
+        print(`[child ${childId}] tool ${lastTool}`);
+      }
+    }
+  }
+
+  const childTimer = setInterval(() => {
+    void pollChildren();
+  }, 3000);
+  const statusTimer = setInterval(() => {
+    print(
+      `progress: topTurns=${topTurns} topTools=${topToolCalls} activeChildren=${childActive.size}`,
+    );
+  }, 30000);
+
+  return {
+    onStdout,
+    onStderr,
+    async stop() {
+      clearInterval(childTimer);
+      clearInterval(statusTimer);
+      if (topBuffer.trim()) handleTopLine(topBuffer.trim());
+      await pollChildren();
+    },
+  };
+}
+
+function runProcess({ command, args, cwd, env, timeoutMs, onStdout, onStderr }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const child = spawn(command, args, {
@@ -277,10 +473,14 @@ function runProcess({ command, args, cwd, env, timeoutMs }) {
       setTimeout(() => killTree(child, "SIGKILL"), 5000).unref();
     }, timeoutMs);
     child.stdout.on("data", (d) => {
-      stdout += d.toString("utf8");
+      const text = d.toString("utf8");
+      stdout += text;
+      onStdout?.(text);
     });
     child.stderr.on("data", (d) => {
-      stderr += d.toString("utf8");
+      const text = d.toString("utf8");
+      stderr += text;
+      onStderr?.(text);
     });
     child.once("error", (err) => {
       clearTimeout(timer);
@@ -450,13 +650,17 @@ async function main() {
   ];
 
   console.log(`[run] suite=${opts.suite} arm=${opts.arm} seed=${opts.seed} dir=${runDir}`);
+  const reporter = opts.progress ? createProgressReporter({ debugDir, arm: opts.arm }) : null;
   const run = await runProcess({
     command: "pi",
     args,
     cwd: workDir,
     env: {},
     timeoutMs: opts.timeoutMs,
+    onStdout: reporter?.onStdout,
+    onStderr: reporter?.onStderr,
   });
+  await reporter?.stop();
   await writeFile(path.join(runDir, "top.jsonl"), run.stdout);
   await writeFile(path.join(runDir, "top.stderr"), run.stderr);
 

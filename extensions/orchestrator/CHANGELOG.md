@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 - 2026-12-21
+
+- Raised the maximum per-child timeout from 30 to 60 minutes for long local review/implementation tasks.
+
 ## 0.6.0 - 2026-12-21
 
 - Added slot-aware context budgeting: `contextBudgetTotal`, `contextBudgetReserve`, `serverContextSlots`, and `defaultChildContextBudget`.

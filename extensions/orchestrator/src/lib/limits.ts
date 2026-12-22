@@ -16,7 +16,7 @@ export const DEFAULT_SERVER_CONTEXT_SLOTS = 1;
 export const DEFAULT_CHILD_CONTEXT_BUDGET = 0;
 
 export const MIN_TIMEOUT_MS = 10_000;
-export const MAX_TIMEOUT_MS = 30 * 60 * 1000;
+export const MAX_TIMEOUT_MS = 60 * 60 * 1000;
 export const MAX_ALLOWED_DEPTH = 5;
 export const MAX_ALLOWED_CONCURRENCY = 8;
 export const MAX_ALLOWED_CHILDREN = 32;
