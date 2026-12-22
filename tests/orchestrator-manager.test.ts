@@ -253,6 +253,13 @@ describe("SubagentManager", () => {
     await expect(manager.cancel("s1")).rejects.toThrow(/not active/);
   });
 
+  it("rejects cancelling a completed child before its event is consumed", async () => {
+    const { manager, children } = makeManager();
+    await manager.spawn({ task: "work" });
+    children[0].complete("done");
+    await expect(manager.cancel("s1")).rejects.toThrow(/not active/);
+  });
+
   it("rejects answers for unknown children or children without pending questions", async () => {
     const { manager } = makeManager();
     await expect(manager.answer("nope", "x")).rejects.toThrow(/Unknown subagent/);
@@ -389,6 +396,28 @@ describe("SubagentManager", () => {
     expect(children[0].getStatus()).toBe("cancelled");
   });
 
+  it("does not consume maxChildren when a spawn is aborted after start", async () => {
+    const { manager, children } = makeManager({ maxChildren: 1 });
+    const controller = new AbortController();
+    const spawn = manager.spawn({ task: "slow-start", signal: controller.signal });
+    setTimeout(() => controller.abort(), 5);
+    await expect(spawn).rejects.toThrow(/Spawn aborted/);
+    expect(children[0].getStatus()).toBe("cancelled");
+    const second = await manager.spawn({ task: "work" });
+    expect(second.childId).toBe("s2");
+  });
+
+  it("does not consume maxChildren when a serial wait is aborted", async () => {
+    const { manager, children } = makeManager({ serial: true, maxChildren: 1 }, true);
+    const controller = new AbortController();
+    const spawn = manager.spawn({ task: "work", signal: controller.signal });
+    setTimeout(() => controller.abort(), 10);
+    await expect(spawn).rejects.toThrow(/aborted/);
+    expect(children[0].getStatus()).toBe("cancelled");
+    const second = await manager.spawn({ task: "ask-on-start" });
+    expect(second.childId).toBe("s2");
+  });
+
   it("disposes children added by an in-flight spawn during disposeAll", async () => {
     const { manager, children } = makeManager();
     const spawn = manager.spawn({ task: "slow-start" });
@@ -396,6 +425,14 @@ describe("SubagentManager", () => {
     await manager.disposeAll();
     await expect(spawn).rejects.toThrow(/Manager disposed/);
     expect(children[0].disposed).toBe(true);
+    expect(manager.listAll()).toHaveLength(0);
+  });
+
+  it("clears listAll after disposeAll", async () => {
+    const { manager } = makeManager();
+    await manager.spawn({ task: "work" });
+    await manager.disposeAll();
+    expect(manager.listAll()).toHaveLength(0);
   });
 
   it("scopes progress callbacks to serial waits", async () => {

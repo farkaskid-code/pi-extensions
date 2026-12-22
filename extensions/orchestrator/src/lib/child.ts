@@ -71,7 +71,7 @@ function signalPid(pid: number, signal: NodeJS.Signals, detached: boolean): void
 }
 
 function terminateProcess(proc: ChildProcess, detached: boolean): void {
-  if (isProcessExited(proc) || proc.killed) return;
+  if (isProcessExited(proc)) return;
   const send = (signal: NodeJS.Signals) => {
     if (proc.pid) signalPid(proc.pid, signal, detached);
   };
@@ -138,14 +138,6 @@ export class ChildAgent {
     return [...this.pendingQuestions.values()];
   }
 
-  hasPendingQuestion(): boolean {
-    return this.pendingQuestions.size > 0;
-  }
-
-  getSnapshot(): WorkerSnapshot {
-    return this.stream.snapshot();
-  }
-
   getElapsedMs(): number {
     return Date.now() - this.startedAt;
   }
@@ -168,10 +160,16 @@ export class ChildAgent {
 
   async start(): Promise<void> {
     const token = randomBytes(16).toString("hex");
-    this.server = await startQuestionServer({
-      token,
-      onQuestion: (question) => this.handleQuestion(question),
-    });
+    try {
+      this.server = await startQuestionServer({
+        token,
+        onQuestion: (question) => this.handleQuestion(question),
+      });
+    } catch (err) {
+      this.stderr = (err as Error).message;
+      this.finish("failed", -1);
+      throw err;
+    }
     if (this.finished || this.cancelled) {
       await this.server.close().catch(() => {});
       return;
@@ -190,6 +188,7 @@ export class ChildAgent {
         "json",
         "--no-session",
         "--offline",
+        "--no-mcp",
         "--no-extensions",
         "-e",
         this.options.extensionPath,
@@ -257,6 +256,10 @@ export class ChildAgent {
         proc.once("spawn", () => resolve());
         proc.once("error", (err) => reject(err));
       });
+      proc.on("error", (err) => {
+        this.stderr = this.stderr ? `${this.stderr}\n${err.message}` : err.message;
+        this.finish("failed", -1);
+      });
       try {
         await spawned;
       } catch (err) {
@@ -266,15 +269,11 @@ export class ChildAgent {
       }
 
       if (this.finished || this.cancelled) return;
-
-      proc.on("error", (err) => {
-        this.stderr = this.stderr ? `${this.stderr}\n${err.message}` : err.message;
-        this.finish("failed", -1);
-      });
       this.startTimeout();
     } catch (err) {
       await this.server?.close().catch(() => {});
       this.closeDebug();
+      if (!this.finished) this.finish("failed", -1);
       throw err;
     }
   }
@@ -300,6 +299,11 @@ export class ChildAgent {
   async cancel(reason?: string): Promise<ChildResult> {
     if (this.finished) return this.terminalPromise;
     this.cancelled = true;
+    if (this.timeoutTimer) {
+      clearTimeout(this.timeoutTimer);
+      this.timeoutTimer = undefined;
+    }
+    this.timeoutStartedAt = undefined;
     this.debugEvent({ type: "cancel", reason });
     this.server?.sendCancel(reason);
     if (this.proc && !isProcessExited(this.proc)) {

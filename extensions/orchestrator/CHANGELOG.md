@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1 - 2026-12-22
+
+- Raised the child final-report limit from 8k to 16k characters so detailed review reports are not truncated before reaching the orchestrator.
+- Fixed serial-mode prompt contradictions: serial mode no longer tells the orchestrator to spawn in parallel or reports the parallel concurrency limit.
+- Fixed aborted/disposed spawns consuming the `maxChildren` budget.
+- Cleared retained summaries on `disposeAll` and rejected cancelling already-finished children.
+- Added `--no-mcp` to child Pi processes.
+- Resolved `terminal` on child startup failures and cleared the timeout timer on cancel.
+- Let `--orchestrator-serial` override a persisted serial-off session setting.
+- Removed unused `ChildAgent` helpers.
+
 ## 0.7.0 - 2026-12-22
 
 - Simplified to the validated core: top-level orchestrator + flat headless workers.

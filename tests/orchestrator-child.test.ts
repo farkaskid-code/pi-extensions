@@ -145,6 +145,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
       expect(files).toContain("s1.events.jsonl");
       const meta = JSON.parse(await readFile(join(debugDir, "s1.meta.json"), "utf8"));
       expect(meta.childId).toBe("s1");
+      expect(meta.args).toContain("--no-mcp");
       expect(meta.env.PI_ORCHESTRATOR_TOKEN).toBe("[redacted]");
       const events = (await readFile(join(debugDir, "s1.events.jsonl"), "utf8"))
         .trim()

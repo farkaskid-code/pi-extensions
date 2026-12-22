@@ -232,7 +232,8 @@ export class SubagentManager {
         await child.dispose().catch(() => {});
         this.children.delete(childId);
         this.queues.delete(childId);
-        this.allSummaries.set(childId, child.getSummary());
+        this.allSummaries.delete(childId);
+        this.spawnedCount = Math.max(0, this.spawnedCount - 1);
         throw new Error("Manager disposed.");
       }
       if (request.signal?.aborted) {
@@ -240,6 +241,7 @@ export class SubagentManager {
         this.children.delete(childId);
         this.queues.delete(childId);
         this.allSummaries.set(childId, child.getSummary());
+        this.spawnedCount = Math.max(0, this.spawnedCount - 1);
         throw new Error("Spawn aborted.");
       }
 
@@ -254,6 +256,7 @@ export class SubagentManager {
             this.children.delete(childId);
             this.queues.delete(childId);
             this.allSummaries.set(childId, child.getSummary());
+            this.spawnedCount = Math.max(0, this.spawnedCount - 1);
           }
           throw err;
         } finally {
@@ -370,6 +373,10 @@ export class SubagentManager {
       }
       throw new Error(`Unknown subagent: ${childId}`);
     }
+    const status = child.getStatus();
+    if (status !== "running" && status !== "waiting_for_answer") {
+      throw new Error(`Subagent ${childId} is not active (status: ${status}).`);
+    }
     const result = await child.cancel(reason?.trim() || "Cancelled by parent");
     this.results.set(childId, result);
     this.allSummaries.set(childId, child.getSummary());
@@ -387,6 +394,7 @@ export class SubagentManager {
     await Promise.allSettled(children.map((child) => child.dispose()));
     this.queues.clear();
     this.results.clear();
+    this.allSummaries.clear();
   }
 
   private enqueue(event: ChildEvent): void {

@@ -40,9 +40,10 @@ export function buildOrchestratorSystemPromptSection(opts: {
     : [
         "You may run multiple subagents concurrently when tasks are independent, subject to the configured limits.",
       ];
-  if (opts.maxConcurrency !== undefined) {
+  const effectiveConcurrency = opts.serial ? 1 : opts.maxConcurrency;
+  if (effectiveConcurrency !== undefined) {
     rules.push(
-      `Respect the concurrency limit: at most ${opts.maxConcurrency} active subagent${opts.maxConcurrency === 1 ? "" : "s"} at once; spawn in batches.`,
+      `Respect the concurrency limit: at most ${effectiveConcurrency} active subagent${effectiveConcurrency === 1 ? "" : "s"} at once; spawn in batches.`,
     );
   }
   if (opts.maxChildren !== undefined) {
@@ -65,7 +66,9 @@ export function buildOrchestratorSystemPromptSection(opts: {
     "Delegation rules:",
     "- For a simple task, spawn one subagent with a self-contained brief and let it do the work.",
     "- For a complex task, decompose it into independent subtasks and spawn subagents for them.",
-    "- Spawn independent subtasks in parallel immediately; do not serialize independent work.",
+    opts.serial
+      ? "- Work depth-first and spawn one subagent at a time."
+      : "- Spawn independent subtasks in parallel immediately; do not serialize independent work.",
     "- Do not spawn a separate recon subagent solely to read a spec file named by the user; pass the path to the subagent that will do the work. Use recon only when the repo is unknown/large or the spec is ambiguous.",
     "- Avoid over-delegation: do not spawn a subagent for a single small file or trivial edit; workers should do small tasks directly.",
     "- Give every subagent a self-contained brief: goal, constraints, relevant context, target files, and verification command if applicable.",
@@ -278,8 +281,11 @@ function formatChildEvent(event: ChildEvent): string {
   return event.result.text;
 }
 
-export function formatSubagentList(children: ChildSummary[]): string {
-  if (children.length === 0) return "No active subagents.";
+export function formatSubagentList(
+  children: ChildSummary[],
+  emptyMessage = "No active subagents.",
+): string {
+  if (children.length === 0) return emptyMessage;
   return children
     .map((child) => {
       const title = child.title ? ` "${child.title}"` : "";

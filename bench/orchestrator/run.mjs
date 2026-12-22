@@ -151,7 +151,7 @@ const SUITES = {
     rubricFile: path.join(HERE, "review/rubric.json"),
     orchestratorConfig: {
       maxConcurrency: 2,
-      maxChildren: 8,
+      maxChildren: 12,
       timeoutMs: 3600000,
       serial: false,
     },
@@ -649,7 +649,12 @@ async function main() {
     await writeFile(path.join(runDir, "diff.patch"), diff.stdout ?? "");
     modified = (diff.stdout ?? "")
       .split("\n")
-      .some((line) => line.startsWith("diff ") && !line.includes("/.pi/orchestrator.json"));
+      .some(
+        (line) =>
+          line.startsWith("diff ") &&
+          !line.includes("/.pi/orchestrator.json") &&
+          !line.includes("/node_modules/"),
+      );
     review = await gradeReview({
       runDir,
       workDir,

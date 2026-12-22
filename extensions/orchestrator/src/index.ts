@@ -490,7 +490,7 @@ export default function (pi: ExtensionAPI) {
       executionMode: "sequential",
       async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
         const list = getManager(ctx).listAll();
-        return textResult(formatSubagentList(list), {
+        return textResult(formatSubagentList(list, "No subagents."), {
           count: list.length,
         });
       },
@@ -539,11 +539,12 @@ export default function (pi: ExtensionAPI) {
         const raw = args.trim().toLowerCase();
         if (raw === "" || raw === "status") {
           const cfg = await refreshConfig(ctx);
+          const serial = effectiveSerial(cfg);
           const active = manager?.list() ?? [];
           const lines = [
             `orchestrator: ${modeEnabled ? "on" : "off"}`,
-            `  serial: ${effectiveSerial(cfg) ? "on" : "off"}`,
-            `  maxConcurrency: ${cfg.maxConcurrency}`,
+            `  serial: ${serial ? "on" : "off"}`,
+            `  maxConcurrency: ${serial ? 1 : cfg.maxConcurrency}`,
             `  maxChildren: ${cfg.maxChildren}`,
             `  timeoutMs: ${cfg.timeoutMs}`,
             `  active subagents: ${active.length}`,
@@ -711,7 +712,10 @@ export default function (pi: ExtensionAPI) {
       }
     }
     if (persisted) {
-      if (typeof persisted.serialOverride === "boolean") {
+      if (
+        typeof persisted.serialOverride === "boolean" &&
+        pi.getFlag("orchestrator-serial") !== true
+      ) {
         serialOverride = persisted.serialOverride;
       }
       if (persisted.enabled) {
@@ -747,10 +751,11 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     if (modeEnabled) {
+      const serial = effectiveSerial(config);
       event.systemPromptOptions.sections.orchestrator =
         buildOrchestratorSystemPromptSection({
-          serial: effectiveSerial(config),
-          maxConcurrency: config.maxConcurrency,
+          serial,
+          maxConcurrency: serial ? 1 : config.maxConcurrency,
           maxChildren: config.maxChildren,
         });
     }

@@ -43,6 +43,15 @@ describe("system prompt sections", () => {
     expect(serial).toContain("Serial mode is enabled");
     expect(serial).toContain("at most one subagent active");
     expect(serial).toContain("spawn_subagent and answer_subagent block");
+    expect(serial).toContain("Work depth-first and spawn one subagent at a time");
+    expect(serial).not.toContain("Spawn independent subtasks in parallel immediately");
+
+    const serialLimited = buildOrchestratorSystemPromptSection({
+      serial: true,
+      maxConcurrency: 2,
+    });
+    expect(serialLimited).toContain("at most 1 active subagent at once");
+    expect(serialLimited).not.toContain("at most 2 active subagents");
 
     const limited = buildOrchestratorSystemPromptSection({
       serial: false,
@@ -110,13 +119,25 @@ describe("formatting", () => {
       status: "completed",
       exitCode: 0,
       elapsedMs: 1500,
-      snap: snapshot({ finalText: "x".repeat(9000) }),
+      snap: snapshot({ finalText: "x".repeat(20000) }),
     });
     expect(text).toContain("child=s1 \"fix tests\"");
     expect(text).toContain("model=local/qwen");
     expect(text).toContain("status=completed");
     expect(text).toContain("Touched files: src/a.ts");
     expect(text).toContain("[truncated]");
+  });
+
+  it("preserves child reports up to the raised summary limit", () => {
+    const report = "x".repeat(12000);
+    const text = formatChildResult({
+      childId: "s1",
+      status: "completed",
+      elapsedMs: 1000,
+      snap: snapshot({ finalText: report }),
+    });
+    expect(text).toContain(report);
+    expect(text).not.toContain("[truncated]");
   });
 
   it("adds a fallback when a completed child has no final text", () => {
@@ -188,6 +209,7 @@ describe("formatting", () => {
 
   it("formats subagent lists and empty lists", () => {
     expect(formatSubagentList([])).toBe("No active subagents.");
+    expect(formatSubagentList([], "No subagents.")).toBe("No subagents.");
     const text = formatSubagentList([
       {
         childId: "s1",

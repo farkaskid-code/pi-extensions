@@ -18,7 +18,7 @@ export const KILL_GRACE_MS = 2_000;
 export const CANCEL_GRACE_MS = 500;
 export const CONFIG_TTL_MS = 5_000;
 
-export const MAX_SUMMARY_CHARS = 8_000;
+export const MAX_SUMMARY_CHARS = 16_000;
 export const MAX_TOUCHED_FILES = 40;
 export const MAX_STDERR_CHARS = 2_000;
 export const MAX_QUESTION_CHARS = 8_000;

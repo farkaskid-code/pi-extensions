@@ -90,6 +90,15 @@ describe("ChildAgent lifecycle", () => {
     expect(result.status).toBe("cancelled");
   });
 
+  it("resolves terminal when the child binary cannot spawn", async () => {
+    previousBin = process.env[ENV_BIN];
+    process.env[ENV_BIN] = "/nonexistent/orchestrator-pi";
+    const child = makeChild("HANG", 5000);
+    await expect(child.start()).rejects.toThrow();
+    const result = await child.terminal;
+    expect(result.status).toBe("failed");
+  });
+
   it("pauses the timeout while waiting for a parent answer and resumes after", async () => {
     await installHangChild();
     let resolveQuestion: (() => void) | undefined;
