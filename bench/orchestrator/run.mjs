@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gradeReview } from "./review/grade.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
@@ -79,6 +80,48 @@ Constraints:
 - Do not break existing tests or public API contracts.
 - Run the project's test suite before finishing.`;
 
+const REVIEW_PROMPT = `Perform a thorough, READ-ONLY code review of this repository. Do not modify any files.
+
+Review every extension under \`extensions/\` (ui-changes, guard, lsp-diag, delegate, orchestrator, prompt-calibration, awareness) plus root configuration and tests. Read the source and relevant tests. Look for correctness bugs, edge cases, error handling gaps, security/trust issues, lifecycle/race issues, and violations of AGENTS.md conventions.
+
+Return your final answer with a fenced JSON block using this schema:
+
+\`\`\`json
+{
+  "extensions": {
+    "ui-changes": {
+      "summary": "brief assessment",
+      "findings": [
+        {
+          "severity": "high|medium|low",
+          "file": "extensions/...",
+          "line": 123,
+          "title": "short finding title",
+          "evidence": "why this is a real issue",
+          "fix": "suggested fix"
+        }
+      ]
+    }
+  },
+  "root": {
+    "summary": "brief assessment of root config/tests",
+    "findings": []
+  }
+}
+\`\`\`
+
+Include all seven extension keys and \`root\`. If an extension has no findings, use an empty findings array and explain in summary. Do not modify source files.`;
+
+const REVIEW_SNAPSHOT_ENTRIES = [
+  "extensions",
+  "tests",
+  "package.json",
+  "tsconfig.json",
+  "vitest.config.ts",
+  "README.md",
+  "AGENTS.md",
+];
+
 const SUITES = {
   notes: {
     taskDir: path.join(HERE, "task"),
@@ -104,7 +147,29 @@ const SUITES = {
       timeoutMs: 1200000,
     },
   },
+  review: {
+    snapshotRepo: true,
+    prompt: REVIEW_PROMPT,
+    rubricFile: path.join(HERE, "review/rubric.json"),
+    orchestratorConfig: {
+      maxDepth: 2,
+      maxConcurrency: 2,
+      maxChildren: 8,
+      maxTotalAgents: 10,
+      timeoutMs: 1200000,
+      serial: false,
+    },
+  },
 };
+
+async function copyReviewSnapshot(dest) {
+  await mkdir(dest, { recursive: true });
+  for (const entry of REVIEW_SNAPSHOT_ENTRIES) {
+    const src = path.join(REPO, entry);
+    if (!existsSync(src)) continue;
+    await cp(src, path.join(dest, entry), { recursive: true });
+  }
+}
 
 function parseArgs(argv) {
   const opts = {
@@ -329,8 +394,14 @@ async function main() {
   const workDir = path.join(runDir, "work");
   const debugDir = path.join(runDir, "debug");
   const agentDir = path.join(runDir, "agent");
+  const snapshotDir = path.join(runDir, "snapshot");
   await mkdir(runDir, { recursive: true });
-  await cp(suite.taskDir, workDir, { recursive: true });
+  if (suite.snapshotRepo) {
+    await copyReviewSnapshot(snapshotDir);
+    await cp(snapshotDir, workDir, { recursive: true });
+  } else {
+    await cp(suite.taskDir, workDir, { recursive: true });
+  }
   await ensureAgentDir(agentDir, opts.model);
 
   if (opts.arm === "orchestrator") {
@@ -389,20 +460,41 @@ async function main() {
   await writeFile(path.join(runDir, "top.jsonl"), run.stdout);
   await writeFile(path.join(runDir, "top.stderr"), run.stderr);
 
-  const visible = spawnSync("npm", ["test"], { cwd: workDir, encoding: "utf8" });
-  await writeFile(path.join(runDir, "visible-test.log"), `${visible.stdout}\n${visible.stderr}`);
-  const visibleTap = parseTap(`${visible.stdout}\n${visible.stderr}`);
+  let visible = null;
+  let hidden = null;
+  let review = null;
+  let modified = false;
 
-  await cp(suite.hiddenFile, path.join(workDir, "test/zz-hidden.test.js"));
-  const hidden = spawnSync("node", ["--test", "test/zz-hidden.test.js"], {
-    cwd: workDir,
-    encoding: "utf8",
-  });
-  await writeFile(path.join(runDir, "hidden-test.log"), `${hidden.stdout}\n${hidden.stderr}`);
-  const hiddenTap = parseTap(`${hidden.stdout}\n${hidden.stderr}`);
+  if (suite.snapshotRepo) {
+    const diff = spawnSync("diff", ["-ruN", snapshotDir, workDir], { encoding: "utf8" });
+    await writeFile(path.join(runDir, "diff.patch"), diff.stdout ?? "");
+    modified = (diff.stdout ?? "")
+      .split("\n")
+      .some((line) => line.startsWith("diff ") && !line.includes("/.pi/orchestrator.json"));
+    review = await gradeReview({
+      runDir,
+      workDir,
+      rubricPath: suite.rubricFile,
+    });
+    await writeFile(path.join(runDir, "review-grade.json"), JSON.stringify(review, null, 2));
+  } else {
+    const visibleRun = spawnSync("npm", ["test"], { cwd: workDir, encoding: "utf8" });
+    await writeFile(path.join(runDir, "visible-test.log"), `${visibleRun.stdout}\n${visibleRun.stderr}`);
+    const visibleTap = parseTap(`${visibleRun.stdout}\n${visibleRun.stderr}`);
+    visible = { status: visibleRun.status, ...visibleTap };
 
-  const diff = spawnSync("diff", ["-ruN", suite.taskDir, workDir], { encoding: "utf8" });
-  await writeFile(path.join(runDir, "diff.patch"), diff.stdout ?? "");
+    await cp(suite.hiddenFile, path.join(workDir, "test/zz-hidden.test.js"));
+    const hiddenRun = spawnSync("node", ["--test", "test/zz-hidden.test.js"], {
+      cwd: workDir,
+      encoding: "utf8",
+    });
+    await writeFile(path.join(runDir, "hidden-test.log"), `${hiddenRun.stdout}\n${hiddenRun.stderr}`);
+    const hiddenTap = parseTap(`${hiddenRun.stdout}\n${hiddenRun.stderr}`);
+    hidden = { status: hiddenRun.status, ...hiddenTap };
+
+    const diff = spawnSync("diff", ["-ruN", suite.taskDir, workDir], { encoding: "utf8" });
+    await writeFile(path.join(runDir, "diff.patch"), diff.stdout ?? "");
+  }
 
   const metrics = await collectMetrics(runDir, opts.arm);
   const result = {
@@ -425,8 +517,10 @@ async function main() {
     exitCode: run.code,
     signal: run.signal,
     timedOut: run.timedOut,
-    visible: { status: visible.status, ...visibleTap },
-    hidden: { status: hidden.status, ...hiddenTap },
+    visible,
+    hidden,
+    modified,
+    review,
     metrics,
   };
   await writeFile(path.join(runDir, "result.json"), JSON.stringify(result, null, 2));
