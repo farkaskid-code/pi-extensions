@@ -118,6 +118,8 @@ function parseArgs(argv) {
     contextBudgetReserve: 16000,
     serverContextSlots: 1,
     defaultChildContextBudget: 0,
+    serial: undefined,
+    maxConcurrency: undefined,
     out: RESULTS_DIR,
     keep: false,
   };
@@ -133,6 +135,9 @@ function parseArgs(argv) {
     else if (a === "--context-budget-reserve") opts.contextBudgetReserve = Number(argv[++i]);
     else if (a === "--server-slots") opts.serverContextSlots = Number(argv[++i]);
     else if (a === "--default-child-context-budget") opts.defaultChildContextBudget = Number(argv[++i]);
+    else if (a === "--serial") opts.serial = true;
+    else if (a === "--parallel") opts.serial = false;
+    else if (a === "--max-concurrency") opts.maxConcurrency = Number(argv[++i]);
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--keep") opts.keep = true;
     else throw new Error(`unknown arg: ${a}`);
@@ -341,7 +346,9 @@ async function main() {
           contextBudgetReserve: opts.contextBudgetReserve,
           serverContextSlots: opts.serverContextSlots,
           defaultChildContextBudget: opts.defaultChildContextBudget,
-          serial: true,
+          serial: opts.serial ?? suite.orchestratorConfig.serial,
+          maxConcurrency:
+            opts.maxConcurrency ?? suite.orchestratorConfig.maxConcurrency,
           debugDir,
         },
         null,
@@ -410,6 +417,9 @@ async function main() {
       serverSlots: opts.serverContextSlots,
       defaultChild: opts.defaultChildContextBudget,
     },
+    serial: opts.serial ?? suite.orchestratorConfig.serial,
+    maxConcurrency:
+      opts.maxConcurrency ?? suite.orchestratorConfig.maxConcurrency,
     runDir,
     wallMs: run.wallMs,
     exitCode: run.code,

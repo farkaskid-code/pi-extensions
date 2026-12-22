@@ -565,6 +565,26 @@ describe("SubagentManager", () => {
     );
   });
 
+  it("fails fast when a context budget is requested but the model window is unknown", async () => {
+    const { manager } = makeManager(
+      {
+        maxConcurrency: 2,
+        contextBudgetTotal: 128000,
+        contextBudgetReserve: 16000,
+        serverContextSlots: 2,
+      },
+      false,
+      {
+        reserveContextBudget: async () => "ctx",
+        releaseContextBudget: async () => {},
+        resolveModelContextWindow: () => undefined,
+      },
+    );
+    await expect(manager.spawn({ task: "one", depth: 1 })).rejects.toThrow(
+      /Cannot resolve context window/,
+    );
+  });
+
   it("releases context leases on completion, cancel, and startup failure", async () => {
     let leaseCounter = 0;
     const released: string[] = [];

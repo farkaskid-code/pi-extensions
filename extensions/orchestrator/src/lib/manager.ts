@@ -287,12 +287,17 @@ export class SubagentManager {
         if (requestedContextBudget <= 0) {
           throw new Error("contextBudget must be a positive number of tokens.");
         }
+        if (!modelContextWindow || modelContextWindow <= 0) {
+          throw new Error(
+            `Cannot resolve context window for model ${model ?? "(default)"}; cannot enforce contextBudget ${requestedContextBudget}.`,
+          );
+        }
         if (config.contextBudgetTotal > 0 && requestedContextBudget > pool) {
           throw new Error(
             `contextBudget ${requestedContextBudget} exceeds child context pool ${pool}.`,
           );
         }
-        if (modelContextWindow && requestedContextBudget > modelContextWindow) {
+        if (requestedContextBudget > modelContextWindow) {
           requestedContextBudget = modelContextWindow;
         }
         if (config.contextBudgetTotal > 0) {
