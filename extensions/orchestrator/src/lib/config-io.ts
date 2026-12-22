@@ -68,8 +68,5 @@ export async function loadOrchestratorConfig(
   if (config.debugDir) {
     config.debugDir = expandHomePath(config.debugDir, home);
   }
-  config.childExtensions = config.childExtensions.map((ext) =>
-    expandHomePath(ext, home),
-  );
   return config;
 }

@@ -34,7 +34,7 @@ describe("system prompt sections", () => {
     expect(parallel).toContain("only agent that talks to the user");
     expect(parallel).toContain("ask_user");
     expect(parallel).toContain("You may run multiple subagents concurrently");
-    expect(parallel).toContain("Spawn independent layer leads or subtasks in parallel");
+    expect(parallel).toContain("Spawn independent subtasks in parallel");
     expect(parallel).toContain("Do not spawn a separate recon subagent solely to read a spec file");
     expect(parallel).toContain("Avoid over-delegation");
     expect(parallel).toContain("no UI is available");
@@ -47,57 +47,34 @@ describe("system prompt sections", () => {
     const limited = buildOrchestratorSystemPromptSection({
       serial: false,
       maxConcurrency: 2,
-      maxTotalAgents: 16,
+      maxChildren: 8,
     });
     expect(limited).toContain("at most 2 active subagents at once");
-    expect(limited).toContain("total budget of 16 spawned subagents");
-
-    const budgeted = buildOrchestratorSystemPromptSection({
-      serial: false,
-      maxConcurrency: 2,
-      contextBudgetTotal: 128000,
-      contextBudgetReserve: 16000,
-      serverContextSlots: 2,
-      childContextPool: 112000,
-      defaultChildContextBudget: 56000,
-    });
-    expect(budgeted).toContain("Context budget: 128000 tokens total across 2 server slots");
-    expect(budgeted).toContain("112000 available to children");
-    expect(budgeted).toContain("Default child context budget is 56000 tokens");
+    expect(limited).toContain("at most 8 subagents total");
   });
 
-  it("builds role-specific spawn and answer guidelines", () => {
-    expect(buildSpawnSubagentGuidelines("orchestrator").join(" ")).toContain(
+  it("builds spawn and answer guidelines", () => {
+    expect(buildSpawnSubagentGuidelines().join(" ")).toContain(
       "do not do the work yourself",
     );
-    expect(buildSpawnSubagentGuidelines("worker").join(" ")).toContain(
-      "do small work directly",
+    expect(buildSpawnSubagentGuidelines().join(" ")).toContain(
+      "Workers cannot spawn further subagents",
     );
-    expect(buildSpawnSubagentGuidelines("worker").join(" ")).not.toContain(
-      "do not do the work yourself",
-    );
-    expect(buildAnswerSubagentGuidelines("orchestrator").join(" ")).toContain("ask_user");
-    expect(buildAnswerSubagentGuidelines("worker").join(" ")).toContain("ask_parent");
+    expect(buildAnswerSubagentGuidelines().join(" ")).toContain("ask_user");
   });
 
-  it("describes worker delegation and leaf behavior", () => {
+  it("describes the worker contract", () => {
     const worker = buildWorkerSystemPromptSection({
-      depth: 1,
-      maxDepth: 3,
       serial: false,
       title: "fix auth",
     });
-    expect(worker).toContain("depth 1 of max depth 3");
     expect(worker).toContain("fix auth");
-    expect(worker).toContain("You may spawn subagents");
-    expect(worker).toContain("Spawn independent subtasks in parallel");
-    expect(worker).toContain("Do not spawn a subagent for a single small file");
+    expect(worker).toContain("cannot spawn further subagents");
     expect(worker).toContain("ask_parent");
+    expect(worker).toContain("## Summary");
 
-    const leaf = buildWorkerSystemPromptSection({ depth: 3, maxDepth: 3, serial: true });
-    expect(leaf).toContain("maximum depth");
-    expect(leaf).toContain("cannot spawn subagents");
-    expect(leaf).toContain("Serial mode is enabled");
+    const serial = buildWorkerSystemPromptSection({ serial: true });
+    expect(serial).toContain("Serial mode is enabled");
   });
 
   it("exports a non-empty docs placeholder", () => {
@@ -106,28 +83,20 @@ describe("system prompt sections", () => {
 });
 
 describe("buildChildPrompt", () => {
-  it("includes task, context, files, verify, and depth-appropriate constraints", () => {
+  it("includes task, context, files, verify, and constraints", () => {
     const prompt = buildChildPrompt({
       task: "Implement the feature",
       context: "Parent decided to use option B.",
       files: ["src/a.ts", " "],
       verify: "npm run check",
-      depth: 1,
-      maxDepth: 3,
     });
     expect(prompt).toContain("Implement the feature");
     expect(prompt).toContain("Context from parent:\nParent decided to use option B.");
     expect(prompt).toContain("- src/a.ts");
     expect(prompt).not.toContain("-  ");
     expect(prompt).toContain("npm run check");
-    expect(prompt).toContain("You may spawn subagents");
     expect(prompt).toContain("ask_parent");
-  });
-
-  it("tells leaf workers not to spawn subagents", () => {
-    const prompt = buildChildPrompt({ task: "Do it", depth: 3, maxDepth: 3 });
-    expect(prompt).toContain("maximum depth");
-    expect(prompt).toContain("without spawning subagents");
+    expect(prompt).toContain("Do not spawn subagents");
   });
 });
 
@@ -136,7 +105,6 @@ describe("formatting", () => {
     const text = formatChildResult({
       childId: "s1",
       title: "fix tests",
-      depth: 2,
       model: "local/qwen",
       thinking: "high",
       status: "completed",
@@ -145,7 +113,6 @@ describe("formatting", () => {
       snap: snapshot({ finalText: "x".repeat(9000) }),
     });
     expect(text).toContain("child=s1 \"fix tests\"");
-    expect(text).toContain("depth=2");
     expect(text).toContain("model=local/qwen");
     expect(text).toContain("status=completed");
     expect(text).toContain("Touched files: src/a.ts");
@@ -155,7 +122,6 @@ describe("formatting", () => {
   it("adds a fallback when a completed child has no final text", () => {
     const text = formatChildResult({
       childId: "s3",
-      depth: 1,
       status: "completed",
       exitCode: 0,
       elapsedMs: 1000,
@@ -165,46 +131,11 @@ describe("formatting", () => {
     expect(text).toContain("Last activity: bash: npm test");
   });
 
-  it("includes delegation subtrees in child results", () => {
-    const text = formatChildResult({
-      childId: "s1",
-      depth: 1,
-      status: "completed",
-      elapsedMs: 1000,
-      snap: snapshot({ finalText: "done" }),
-      delegation: [
-        {
-          childId: "s1.1",
-          title: "worker",
-          depth: 2,
-          status: "completed",
-          elapsedMs: 500,
-          turns: 1,
-          toolCalls: 2,
-          delegation: [
-            {
-              childId: "s1.1.1",
-              depth: 3,
-              status: "completed",
-              elapsedMs: 100,
-              turns: 1,
-              toolCalls: 1,
-            },
-          ],
-        },
-      ],
-    });
-    expect(text).toContain("Delegation:");
-    expect(text).toContain("- s1.1 \"worker\" · depth=2 · completed");
-    expect(text).toContain("  - s1.1.1 · depth=3 · completed");
-  });
-
   it("formats question events with answer instructions", () => {
     const text = formatManagerEvent({
       type: "question",
       childId: "s2",
       title: "auth",
-      depth: 1,
       question: {
         id: "q1",
         question: "Which database?",
@@ -221,7 +152,7 @@ describe("formatting", () => {
 
   it("formats spawned, needs_answer, timeout_wait, and idle events", () => {
     expect(
-      formatManagerEvent({ type: "spawned", childId: "s1", title: "t", depth: 1 }),
+      formatManagerEvent({ type: "spawned", childId: "s1", title: "t" }),
     ).toContain("Started subagent s1");
     expect(
       formatManagerEvent({
@@ -229,7 +160,6 @@ describe("formatting", () => {
         children: [
           {
             childId: "s1",
-            depth: 1,
             status: "waiting_for_answer",
             elapsedMs: 1000,
             turns: 1,
@@ -245,7 +175,6 @@ describe("formatting", () => {
         active: [
           {
             childId: "s1",
-            depth: 1,
             status: "running",
             elapsedMs: 1000,
             turns: 1,
@@ -263,7 +192,6 @@ describe("formatting", () => {
       {
         childId: "s1",
         title: "work",
-        depth: 1,
         status: "running",
         elapsedMs: 2500,
         turns: 2,
@@ -272,37 +200,7 @@ describe("formatting", () => {
       },
     ]);
     expect(text).toContain("s1 \"work\"");
-    expect(text).toContain("depth=1");
     expect(text).toContain("running");
     expect(text).toContain("bash: npm test");
-  });
-
-  it("formats recursive subagent trees when requested", () => {
-    const children = [
-      {
-        childId: "s1",
-        title: "lead",
-        depth: 1,
-        status: "completed" as const,
-        elapsedMs: 1000,
-        turns: 1,
-        toolCalls: 2,
-        delegation: [
-          {
-            childId: "s1.1",
-            title: "worker",
-            depth: 2,
-            status: "completed" as const,
-            elapsedMs: 500,
-            turns: 1,
-            toolCalls: 1,
-          },
-        ],
-      },
-    ];
-    expect(formatSubagentList(children)).not.toContain("s1.1");
-    const recursive = formatSubagentList(children, { recursive: true });
-    expect(recursive).toContain("s1 \"lead\"");
-    expect(recursive).toContain("  - s1.1 \"worker\"");
   });
 });

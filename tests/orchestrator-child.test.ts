@@ -50,16 +50,7 @@ socket.on("data", (chunk) => {
         },
       });
       socket.end();
-      const summarySocket = createConnection({ host, port });
-      summarySocket.on("connect", () => {
-        summarySocket.write(JSON.stringify({ type: "hello", token }) + "\\n");
-        summarySocket.end(JSON.stringify({
-          type: "summary",
-          children: [{ childId: "s1.1", depth: 2, status: "completed", elapsedMs: 100, turns: 1, toolCalls: 1 }],
-        }) + "\\n");
-      });
-      summarySocket.on("close", () => process.exit(0));
-      setTimeout(() => process.exit(0), 1000).unref();
+      setTimeout(() => process.exit(0), 20);
     }
   }
 });
@@ -114,7 +105,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     await installFakeChild();
     const manager = makeManager(false);
     try {
-      const spawned = await manager.spawn({ task: "do work", depth: 1, title: "work" });
+      const spawned = await manager.spawn({ task: "do work", title: "work" });
       expect(spawned.childId).toBe("s1");
 
       const question = await manager.waitForEvent();
@@ -133,7 +124,6 @@ describe("ChildAgent end-to-end with a fake child process", () => {
         expect(completed.result.touchedFiles).toEqual(["src/a.ts"]);
         expect(completed.result.turns).toBe(1);
         expect(completed.result.toolCalls).toBe(1);
-        expect(completed.result.delegation?.[0].childId).toBe("s1.1");
       }
     } finally {
       await manager.disposeAll();
@@ -145,7 +135,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     const debugDir = join(tempDir!, "debug");
     const manager = makeManager(false, debugDir);
     try {
-      await manager.spawn({ task: "do work", depth: 1 });
+      await manager.spawn({ task: "do work" });
       await manager.waitForEvent();
       await manager.answer("s1", "A");
       await manager.waitForEvent();
@@ -155,7 +145,6 @@ describe("ChildAgent end-to-end with a fake child process", () => {
       expect(files).toContain("s1.events.jsonl");
       const meta = JSON.parse(await readFile(join(debugDir, "s1.meta.json"), "utf8"));
       expect(meta.childId).toBe("s1");
-      expect(meta.depth).toBe(1);
       expect(meta.env.PI_ORCHESTRATOR_TOKEN).toBe("[redacted]");
       const events = (await readFile(join(debugDir, "s1.events.jsonl"), "utf8"))
         .trim()
@@ -170,53 +159,9 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     }
   });
 
-  it("passes a per-child agent dir for context budgets and releases the lease", async () => {
-    await installFakeChild();
-    const debugDir = join(tempDir!, "debug");
-    const config = mergeOrchestratorConfig(DEFAULT_CONFIG, {
-      timeoutMs: 10_000,
-      contextBudgetTotal: 128000,
-      contextBudgetReserve: 16000,
-      serverContextSlots: 1,
-      defaultChildContextBudget: 56000,
-      debugDir,
-    });
-    let releasedLease: string | undefined;
-    const manager = new SubagentManager({
-      cwd: tempDir ?? process.cwd(),
-      projectTrusted: false,
-      extensionPath: "/tmp/orchestrator.ts",
-      getConfig: async () => config,
-      isSerial: () => undefined,
-      reserveContextBudget: async () => "ctx-1",
-      releaseContextBudget: async (leaseId) => {
-        releasedLease = leaseId;
-      },
-      resolveModelContextWindow: () => 128000,
-    });
-    try {
-      await manager.spawn({
-        task: "do work",
-        depth: 1,
-        activeModel: { provider: "p", id: "m" },
-      });
-      await manager.waitForEvent();
-      await manager.answer("s1", "A");
-      await manager.waitForEvent();
-      expect(releasedLease).toBe("ctx-1");
-      const meta = JSON.parse(await readFile(join(debugDir, "s1.meta.json"), "utf8"));
-      const idx = meta.args.indexOf("--agent-dir");
-      expect(idx).toBeGreaterThanOrEqual(0);
-      expect(meta.args[idx + 1]).toContain("pi-orch-agent-");
-    } finally {
-      await manager.disposeAll();
-    }
-  });
-
-  it("rejects and refunds budget when the child binary cannot spawn", async () => {
+  it("rejects when the child binary cannot spawn", async () => {
     previousBin = process.env[ENV_BIN];
     process.env[ENV_BIN] = "/nonexistent/orchestrator-pi";
-    let releasedLease: string | undefined;
     const config = mergeOrchestratorConfig(DEFAULT_CONFIG, { timeoutMs: 10_000 });
     const manager = new SubagentManager({
       cwd: process.cwd(),
@@ -224,14 +169,10 @@ describe("ChildAgent end-to-end with a fake child process", () => {
       extensionPath: "/tmp/orchestrator.ts",
       getConfig: async () => config,
       isSerial: () => undefined,
-      reserveBudget: async () => "lease-1",
-      releaseBudget: async (leaseId) => {
-        releasedLease = leaseId;
-      },
     });
     try {
-      await expect(manager.spawn({ task: "work", depth: 1 })).rejects.toThrow();
-      expect(releasedLease).toBe("lease-1");
+      await expect(manager.spawn({ task: "work" })).rejects.toThrow();
+      expect(manager.list()).toHaveLength(0);
     } finally {
       await manager.disposeAll();
     }
@@ -241,7 +182,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     await installFakeChild();
     const manager = makeManager(true);
     try {
-      const spawned = await manager.spawn({ task: "do work", depth: 1 });
+      const spawned = await manager.spawn({ task: "do work" });
       expect(spawned.event?.type).toBe("question");
       const answered = await manager.answer("s1", "B", { wait: true });
       expect(answered.event?.type).toBe("completed");

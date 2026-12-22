@@ -23,7 +23,6 @@ class FakeChild implements ChildHandle {
   readonly options: ChildAgentOptions;
   status: ChildStatus = "running";
   pending: ChildQuestion[] = [];
-  delegation: ChildSummary[] | undefined;
   lastCancelReason: string | undefined;
   disposed = false;
   progressCallback: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined;
@@ -89,13 +88,11 @@ class FakeChild implements ChildHandle {
     return {
       childId: this.childId,
       ...(this.options.title ? { title: this.options.title } : {}),
-      depth: this.options.depth,
       status: this.status,
       elapsedMs: 1000,
       turns: 1,
       toolCalls: 2,
       ...(this.pending[0] ? { pendingQuestion: this.pending[0].question } : {}),
-      ...(this.delegation ? { delegation: this.delegation } : {}),
     };
   }
 
@@ -110,7 +107,6 @@ class FakeChild implements ChildHandle {
       type: "question",
       childId: this.childId,
       ...(this.options.title ? { title: this.options.title } : {}),
-      depth: this.options.depth,
       question: q,
     });
   }
@@ -121,7 +117,6 @@ class FakeChild implements ChildHandle {
       type: "completed",
       childId: this.childId,
       ...(this.options.title ? { title: this.options.title } : {}),
-      depth: this.options.depth,
       result: this.result("completed", text),
     });
   }
@@ -130,7 +125,6 @@ class FakeChild implements ChildHandle {
     return {
       childId: this.childId,
       ...(this.options.title ? { title: this.options.title } : {}),
-      depth: this.options.depth,
       status,
       text,
       turns: 1,
@@ -139,7 +133,6 @@ class FakeChild implements ChildHandle {
       inputTokens: 10,
       outputTokens: 5,
       elapsedMs: 1000,
-      ...(this.delegation ? { delegation: this.delegation } : {}),
     };
   }
 }
@@ -170,7 +163,7 @@ function makeManager(
 describe("SubagentManager", () => {
   it("spawns, receives a question, answers it, and receives completion", async () => {
     const { manager, children } = makeManager();
-    const spawned = await manager.spawn({ task: "do work", depth: 1, title: "work" });
+    const spawned = await manager.spawn({ task: "do work", title: "work" });
     expect(spawned.childId).toBe("s1");
     expect(spawned.event).toBeUndefined();
     expect(manager.list()).toHaveLength(1);
@@ -206,19 +199,19 @@ describe("SubagentManager", () => {
 
   it("enforces maxConcurrency in non-serial mode", async () => {
     const { manager } = makeManager({ maxConcurrency: 1 });
-    await manager.spawn({ task: "one", depth: 1 });
-    await expect(manager.spawn({ task: "two", depth: 1 })).rejects.toThrow(
+    await manager.spawn({ task: "one" });
+    await expect(manager.spawn({ task: "two" })).rejects.toThrow(
       /Concurrency limit reached/,
     );
   });
 
   it("serial mode blocks spawn until the first yield and rejects a second active child", async () => {
     const { manager, children } = makeManager({ serial: true }, true);
-    const spawned = await manager.spawn({ task: "ask-on-start", depth: 1 });
+    const spawned = await manager.spawn({ task: "ask-on-start" });
     expect(spawned.event?.type).toBe("question");
     expect(children[0].getStatus()).toBe("waiting_for_answer");
 
-    await expect(manager.spawn({ task: "second", depth: 1 })).rejects.toThrow(
+    await expect(manager.spawn({ task: "second" })).rejects.toThrow(
       /Serial mode: active subagent/,
     );
 
@@ -228,7 +221,7 @@ describe("SubagentManager", () => {
 
   it("serial answer wait returns the next question or completion", async () => {
     const { manager, children } = makeManager({ serial: true }, true);
-    await manager.spawn({ task: "ask-on-start", depth: 1 });
+    await manager.spawn({ task: "ask-on-start" });
     const child = children[0];
     const answerPromise = manager.answer("s1", "first", { wait: true });
     setTimeout(() => child.complete("finished"), 0);
@@ -236,20 +229,17 @@ describe("SubagentManager", () => {
     expect(result.event?.type).toBe("completed");
   });
 
-  it("enforces maxChildren and maxDepth", async () => {
-    const { manager } = makeManager({ maxChildren: 1, maxDepth: 2 });
-    await manager.spawn({ task: "one", depth: 1 });
-    await expect(manager.spawn({ task: "two", depth: 1 })).rejects.toThrow(
+  it("enforces maxChildren", async () => {
+    const { manager } = makeManager({ maxChildren: 1 });
+    await manager.spawn({ task: "one" });
+    await expect(manager.spawn({ task: "two" })).rejects.toThrow(
       /Subagent limit reached/,
-    );
-    await expect(manager.spawn({ task: "deep", depth: 3 })).rejects.toThrow(
-      /exceeds maxDepth/,
     );
   });
 
   it("cancels a child and removes it from the registry", async () => {
     const { manager } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     const result = await manager.cancel("s1");
     expect(result.status).toBe("cancelled");
     expect(manager.list()).toHaveLength(0);
@@ -257,7 +247,7 @@ describe("SubagentManager", () => {
 
   it("reports completed children as not active when cancelling", async () => {
     const { manager, children } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     children[0].complete("done");
     await manager.waitForEvent();
     await expect(manager.cancel("s1")).rejects.toThrow(/not active/);
@@ -266,55 +256,36 @@ describe("SubagentManager", () => {
   it("rejects answers for unknown children or children without pending questions", async () => {
     const { manager } = makeManager();
     await expect(manager.answer("nope", "x")).rejects.toThrow(/Unknown subagent/);
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     await expect(manager.answer("s1", "x")).rejects.toThrow(/no pending question/);
   });
 
   it("waitForEvent timeout returns timeout_wait with active children", async () => {
     const { manager } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     const event = await manager.waitForEvent({ timeoutMs: 10 });
     expect(event.type).toBe("timeout_wait");
   });
 
-  it("generates hierarchical child IDs from idPrefix", async () => {
-    const { manager } = makeManager({}, false, { idPrefix: "s1" });
-    expect((await manager.spawn({ task: "one", depth: 2 })).childId).toBe("s1.1");
-    expect((await manager.spawn({ task: "two", depth: 2 })).childId).toBe("s1.2");
-  });
-
-  it("rejects spawn when the shared agent budget is exhausted", async () => {
-    const { manager } = makeManager({}, false, {
-      reserveBudget: async () => undefined,
-    });
-    await expect(manager.spawn({ task: "work", depth: 1 })).rejects.toThrow(
-      /Total agent budget exhausted/,
-    );
-  });
-
-  it("passes resolved per-depth model/thinking, childExtensions, and debugDir to children", async () => {
+  it("passes resolved model/thinking and debugDir to children", async () => {
     const { manager, children } = makeManager({
       model: "inherit",
-      modelByDepth: { "2": "depth/two" },
-      thinkingByDepth: { "2": "low" },
-      childExtensions: ["/tmp/guard.ts"],
+      thinking: "low",
       debugDir: "/tmp/orch-debug",
     });
     await manager.spawn({
       task: "work",
-      depth: 2,
       activeModel: { provider: "p", id: "m" },
       parentThinking: "high",
     });
-    expect(children[0].options.model).toBe("depth/two");
+    expect(children[0].options.model).toBe("p/m");
     expect(children[0].options.thinking).toBe("low");
-    expect(children[0].options.childExtensions).toEqual(["/tmp/guard.ts"]);
     expect(children[0].options.debugDir).toBe("/tmp/orch-debug");
   });
 
   it("re-fetches a completed child result by childId", async () => {
     const { manager, children } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     children[0].complete("done");
     const first = await manager.waitForEvent();
     expect(first.type).toBe("completed");
@@ -327,8 +298,8 @@ describe("SubagentManager", () => {
 
   it("reports a pending question even while another child is still running", async () => {
     const { manager, children } = makeManager({ maxConcurrency: 2 });
-    await manager.spawn({ task: "one", depth: 1 });
-    await manager.spawn({ task: "two", depth: 1 });
+    await manager.spawn({ task: "one" });
+    await manager.spawn({ task: "two" });
     children[0].ask("Need input");
     const question = await manager.waitForEvent();
     expect(question.type).toBe("question");
@@ -341,30 +312,25 @@ describe("SubagentManager", () => {
 
   it("passes the cancellation reason to the child", async () => {
     const { manager, children } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     await manager.cancel("s1", "no longer needed");
     expect(children[0].lastCancelReason).toBe("no longer needed");
   });
 
-  it("refunds a reserved budget permit when child startup fails", async () => {
-    let releasedLease: string | undefined;
-    const { manager } = makeManager({}, false, {
-      reserveBudget: async () => "lease-1",
-      releaseBudget: async (leaseId) => {
-        releasedLease = leaseId;
-      },
-    });
-    await expect(manager.spawn({ task: "fail-start", depth: 1 })).rejects.toThrow(
+  it("cleans up a child that fails to start", async () => {
+    const { manager } = makeManager();
+    await expect(manager.spawn({ task: "fail-start" })).rejects.toThrow(
       /simulated start failure/,
     );
-    expect(releasedLease).toBe("lease-1");
+    expect(manager.list()).toHaveLength(0);
+    expect(manager.listAll()).toHaveLength(0);
   });
 
   it("serializes concurrent spawn calls so limits are not raced", async () => {
     const { manager } = makeManager({ maxConcurrency: 1 });
     const results = await Promise.allSettled([
-      manager.spawn({ task: "one", depth: 1 }),
-      manager.spawn({ task: "two", depth: 1 }),
+      manager.spawn({ task: "one" }),
+      manager.spawn({ task: "two" }),
     ]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
@@ -372,37 +338,24 @@ describe("SubagentManager", () => {
 
   it("honors a per-spawn timeout override", async () => {
     const { manager, children } = makeManager({ timeoutMs: 10_000 });
-    await manager.spawn({ task: "work", depth: 1, timeoutMs: 12345 });
+    await manager.spawn({ task: "work", timeoutMs: 12345 });
     expect(children[0].options.timeoutMs).toBe(12345);
   });
 
-  it("keeps completed children and delegation subtrees in listAll", async () => {
+  it("keeps completed children in listAll", async () => {
     const { manager, children } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
-    const child = children[0];
-    child.delegation = [
-      {
-        childId: "s1.1",
-        depth: 2,
-        status: "completed",
-        elapsedMs: 100,
-        turns: 1,
-        toolCalls: 1,
-      },
-    ];
-    expect(manager.listAll()[0].delegation?.[0].childId).toBe("s1.1");
-    child.complete("done");
+    await manager.spawn({ task: "work" });
+    children[0].complete("done");
     await manager.waitForEvent();
     expect(manager.list()).toHaveLength(0);
     const all = manager.listAll();
     expect(all).toHaveLength(1);
     expect(all[0].status).toBe("completed");
-    expect(all[0].delegation?.[0].childId).toBe("s1.1");
   });
 
   it("aborts a wait when the signal is aborted", async () => {
     const { manager } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     const controller = new AbortController();
     const wait = manager.waitForEvent({ signal: controller.signal });
     setTimeout(() => controller.abort(), 10);
@@ -411,11 +364,10 @@ describe("SubagentManager", () => {
 
   it("aborts a spawn queued behind another spawn", async () => {
     const { manager } = makeManager({ maxConcurrency: 2 });
-    const first = manager.spawn({ task: "very-slow-start", depth: 1 });
+    const first = manager.spawn({ task: "very-slow-start" });
     const controller = new AbortController();
     const second = manager.spawn({
       task: "work",
-      depth: 1,
       signal: controller.signal,
     });
     setTimeout(() => controller.abort(), 5);
@@ -430,7 +382,6 @@ describe("SubagentManager", () => {
     const controller = new AbortController();
     const spawn = manager.spawn({
       task: "slow-start",
-      depth: 1,
       signal: controller.signal,
     });
     setTimeout(() => controller.abort(), 5);
@@ -440,33 +391,17 @@ describe("SubagentManager", () => {
 
   it("disposes children added by an in-flight spawn during disposeAll", async () => {
     const { manager, children } = makeManager();
-    const spawn = manager.spawn({ task: "slow-start", depth: 1 });
+    const spawn = manager.spawn({ task: "slow-start" });
     await new Promise((resolve) => setTimeout(resolve, 5));
     await manager.disposeAll();
     await expect(spawn).rejects.toThrow(/Manager disposed/);
     expect(children[0].disposed).toBe(true);
   });
 
-  it("notifies onTreeChange for spawn, question, and completion", async () => {
-    let changes = 0;
-    const { manager, children } = makeManager({}, false, {
-      onTreeChange: () => {
-        changes++;
-      },
-    });
-    await manager.spawn({ task: "work", depth: 1 });
-    children[0].ask("question");
-    await manager.waitForEvent();
-    children[0].complete("done");
-    await manager.waitForEvent();
-    expect(changes).toBeGreaterThanOrEqual(3);
-  });
-
   it("scopes progress callbacks to serial waits", async () => {
     const parallel = makeManager();
     await parallel.manager.spawn({
       task: "work",
-      depth: 1,
       onProgress: () => {},
     });
     expect(parallel.children[0].progressCallback).toBeUndefined();
@@ -474,154 +409,15 @@ describe("SubagentManager", () => {
     const serial = makeManager({ serial: true }, true);
     const spawned = await serial.manager.spawn({
       task: "ask-on-start",
-      depth: 1,
       onProgress: () => {},
     });
     expect(spawned.event?.type).toBe("question");
     expect(serial.children[0].progressCallback).toBeUndefined();
   });
 
-  it("allocates default context budgets across server slots and caps concurrency", async () => {
-    let leaseCounter = 0;
-    const released: string[] = [];
-    const { manager, children } = makeManager(
-      {
-        maxConcurrency: 4,
-        contextBudgetTotal: 128000,
-        contextBudgetReserve: 16000,
-        serverContextSlots: 2,
-      },
-      false,
-      {
-        reserveContextBudget: async () => `ctx-${++leaseCounter}`,
-        releaseContextBudget: async (leaseId) => {
-          released.push(leaseId);
-        },
-        resolveModelContextWindow: () => 128000,
-      },
-    );
-    const first = await manager.spawn({
-      task: "one",
-      depth: 1,
-      activeModel: { provider: "p", id: "m" },
-    });
-    const second = await manager.spawn({
-      task: "two",
-      depth: 1,
-      activeModel: { provider: "p", id: "m" },
-    });
-    expect(children[0].options.contextBudget).toBe(56000);
-    expect(children[1].options.contextBudget).toBe(56000);
-    expect(children[0].options.modelContextWindow).toBe(128000);
-    expect(children[0].options.modelKey).toBe("p/m");
-    await expect(manager.spawn({ task: "three", depth: 1 })).rejects.toThrow(
-      /Concurrency limit reached \(2/,
-    );
-    await manager.cancel(first.childId);
-    await manager.cancel(second.childId);
-    expect(released).toEqual(["ctx-1", "ctx-2"]);
-  });
-
-  it("honors explicit contextBudget and rejects budgets over the child pool", async () => {
-    const { manager, children } = makeManager(
-      {
-        maxConcurrency: 2,
-        contextBudgetTotal: 128000,
-        contextBudgetReserve: 16000,
-        serverContextSlots: 2,
-      },
-      false,
-      {
-        reserveContextBudget: async () => "ctx",
-        releaseContextBudget: async () => {},
-        resolveModelContextWindow: () => 128000,
-      },
-    );
-    const first = await manager.spawn({ task: "one", depth: 1, contextBudget: 40000 });
-    expect(children[0].options.contextBudget).toBe(40000);
-    await expect(
-      manager.spawn({ task: "two", depth: 1, contextBudget: 120000 }),
-    ).rejects.toThrow(/exceeds child context pool/);
-    await manager.cancel(first.childId);
-  });
-
-  it("rejects spawn when the context budget is exhausted", async () => {
-    const { manager } = makeManager(
-      {
-        maxConcurrency: 2,
-        contextBudgetTotal: 128000,
-        contextBudgetReserve: 16000,
-        serverContextSlots: 2,
-      },
-      false,
-      {
-        reserveContextBudget: async () => undefined,
-        releaseContextBudget: async () => {},
-        resolveModelContextWindow: () => 128000,
-      },
-    );
-    await expect(manager.spawn({ task: "one", depth: 1 })).rejects.toThrow(
-      /Context budget exhausted/,
-    );
-  });
-
-  it("fails fast when a context budget is requested but the model window is unknown", async () => {
-    const { manager } = makeManager(
-      {
-        maxConcurrency: 2,
-        contextBudgetTotal: 128000,
-        contextBudgetReserve: 16000,
-        serverContextSlots: 2,
-      },
-      false,
-      {
-        reserveContextBudget: async () => "ctx",
-        releaseContextBudget: async () => {},
-        resolveModelContextWindow: () => undefined,
-      },
-    );
-    await expect(manager.spawn({ task: "one", depth: 1 })).rejects.toThrow(
-      /Cannot resolve context window/,
-    );
-  });
-
-  it("releases context leases on completion, cancel, and startup failure", async () => {
-    let leaseCounter = 0;
-    const released: string[] = [];
-    const { manager, children } = makeManager(
-      {
-        maxConcurrency: 2,
-        contextBudgetTotal: 128000,
-        contextBudgetReserve: 16000,
-        serverContextSlots: 2,
-      },
-      false,
-      {
-        reserveContextBudget: async () => `ctx-${++leaseCounter}`,
-        releaseContextBudget: async (leaseId) => {
-          released.push(leaseId);
-        },
-        resolveModelContextWindow: () => 128000,
-      },
-    );
-    await manager.spawn({ task: "one", depth: 1 });
-    children[0].complete("done");
-    await manager.waitForEvent();
-    expect(released).toContain("ctx-1");
-
-    await manager.spawn({ task: "two", depth: 1 });
-    await manager.cancel("s2");
-    expect(released).toContain("ctx-2");
-
-    await expect(manager.spawn({ task: "fail-start", depth: 1 })).rejects.toThrow(
-      /simulated start failure/,
-    );
-    expect(released).toContain("ctx-3");
-  });
-
   it("reports completed children as not active when answering", async () => {
     const { manager, children } = makeManager();
-    await manager.spawn({ task: "work", depth: 1 });
+    await manager.spawn({ task: "work" });
     children[0].complete("done");
     await manager.waitForEvent();
     await expect(manager.answer("s1", "late")).rejects.toThrow(/not active/);

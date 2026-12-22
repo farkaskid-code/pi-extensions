@@ -11,16 +11,13 @@ import { join } from "node:path";
 import type { ThinkingLevel } from "./config.ts";
 import { WorkerEventStream, type WorkerSnapshot } from "./events.ts";
 import {
-  ENV_CHILD_ID,
-  ENV_DEPTH,
+  CANCEL_GRACE_MS,
   ENV_IPC,
-  ENV_MAX_DEPTH,
   ENV_ROLE,
   ENV_SERIAL,
   ENV_TITLE,
   ENV_TOKEN,
   ENV_BIN,
-  CANCEL_GRACE_MS,
   KILL_GRACE_MS,
   MAX_STDERR_CHARS,
 } from "./limits.ts";
@@ -29,7 +26,6 @@ import {
   type QuestionPayload,
   type QuestionServer,
 } from "./ipc.ts";
-import { prepareChildAgentDir } from "./agent-dir.ts";
 import { buildChildPrompt, formatChildResult } from "./prompt.ts";
 import type {
   ChildEvent,
@@ -39,12 +35,9 @@ import type {
   ChildSummary,
 } from "./types.ts";
 
-
 export interface ChildAgentOptions {
   childId: string;
   title?: string;
-  depth: number;
-  maxDepth: number;
   serial: boolean;
   task: string;
   context?: string;
@@ -52,14 +45,10 @@ export interface ChildAgentOptions {
   verify?: string;
   model?: string;
   thinking?: ThinkingLevel;
-  contextBudget?: number;
-  modelContextWindow?: number;
-  modelKey?: string;
   cwd: string;
   projectTrusted: boolean;
   timeoutMs: number;
   extensionPath: string;
-  childExtensions?: string[];
   debugDir?: string;
   onEvent: (event: ChildEvent) => void;
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
@@ -67,33 +56,6 @@ export interface ChildAgentOptions {
 
 function isProcessExited(proc: ChildProcess): boolean {
   return proc.exitCode !== null || proc.signalCode !== null;
-}
-
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function collectActiveDescendantPids(
-  children: ChildSummary[] | undefined,
-  out = new Set<number>(),
-): Set<number> {
-  if (!children) return out;
-  for (const child of children) {
-    if (
-      (child.status === "running" || child.status === "waiting_for_answer") &&
-      typeof child.pid === "number" &&
-      child.pid > 0
-    ) {
-      out.add(child.pid);
-    }
-    collectActiveDescendantPids(child.delegation, out);
-  }
-  return out;
 }
 
 function signalPid(pid: number, signal: NodeJS.Signals, detached: boolean): void {
@@ -108,25 +70,15 @@ function signalPid(pid: number, signal: NodeJS.Signals, detached: boolean): void
   }
 }
 
-function terminateProcess(
-  proc: ChildProcess,
-  detached: boolean,
-  descendantPids: number[] = [],
-): void {
+function terminateProcess(proc: ChildProcess, detached: boolean): void {
   if (isProcessExited(proc) || proc.killed) return;
   const send = (signal: NodeJS.Signals) => {
     if (proc.pid) signalPid(proc.pid, signal, detached);
-    for (const pid of descendantPids) {
-      if (isPidAlive(pid)) signalPid(pid, signal, detached);
-    }
   };
   send("SIGTERM");
   const timer = setTimeout(() => {
     if (!isProcessExited(proc) && proc.pid) {
       signalPid(proc.pid, "SIGKILL", detached);
-    }
-    for (const pid of descendantPids) {
-      if (isPidAlive(pid)) signalPid(pid, "SIGKILL", detached);
     }
   }, KILL_GRACE_MS);
   timer.unref?.();
@@ -150,13 +102,11 @@ export class ChildAgent {
   private cancelled = false;
   private finished = false;
   private lastProgressAt = 0;
-  private delegationSummary: ChildSummary[] | undefined;
   private onProgress: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined;
   private cancelTimer: NodeJS.Timeout | undefined;
   private debugOut: WriteStream | undefined;
   private debugErr: WriteStream | undefined;
   private debugEvents: WriteStream | undefined;
-  private cleanupAgentDir: (() => Promise<void>) | undefined;
   private resolveTerminal!: (result: ChildResult) => void;
   private readonly terminalPromise: Promise<ChildResult>;
 
@@ -206,7 +156,6 @@ export class ChildAgent {
     return {
       childId: this.options.childId,
       ...(this.options.title ? { title: this.options.title } : {}),
-      depth: this.options.depth,
       status: this.status,
       elapsedMs: this.getElapsedMs(),
       turns: snap.turns,
@@ -214,7 +163,6 @@ export class ChildAgent {
       ...(snap.lastTool ? { lastTool: snap.lastTool } : {}),
       ...(pending ? { pendingQuestion: pending.question } : {}),
       ...(this.proc?.pid ? { pid: this.proc.pid } : {}),
-      ...(this.delegationSummary ? { delegation: this.delegationSummary } : {}),
     };
   }
 
@@ -223,9 +171,6 @@ export class ChildAgent {
     this.server = await startQuestionServer({
       token,
       onQuestion: (question) => this.handleQuestion(question),
-      onSummary: (children) => {
-        this.delegationSummary = children;
-      },
     });
     if (this.finished || this.cancelled) {
       await this.server.close().catch(() => {});
@@ -238,8 +183,6 @@ export class ChildAgent {
         context: this.options.context,
         files: this.options.files,
         verify: this.options.verify,
-        depth: this.options.depth,
-        maxDepth: this.options.maxDepth,
       });
 
       const args = [
@@ -251,9 +194,6 @@ export class ChildAgent {
         "-e",
         this.options.extensionPath,
       ];
-      for (const ext of this.options.childExtensions ?? []) {
-        args.push("-e", ext);
-      }
       if (this.options.projectTrusted) args.push("--approve");
       if (this.options.model) args.push("--model", this.options.model);
       if (this.options.thinking) args.push("--thinking", this.options.thinking);
@@ -261,10 +201,7 @@ export class ChildAgent {
       const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
         [ENV_ROLE]: "worker",
-        [ENV_DEPTH]: String(this.options.depth),
-        [ENV_MAX_DEPTH]: String(this.options.maxDepth),
         [ENV_SERIAL]: this.options.serial ? "1" : "0",
-        [ENV_CHILD_ID]: this.options.childId,
         [ENV_IPC]: this.server.address,
         [ENV_TOKEN]: token,
       };
@@ -272,24 +209,6 @@ export class ChildAgent {
       else delete childEnv[ENV_TITLE];
       delete childEnv.PI_SESSION_FILE;
       delete childEnv.PI_SESSION_ID;
-
-      if (
-        this.options.contextBudget &&
-        this.options.modelContextWindow &&
-        this.options.modelKey
-      ) {
-        const prepared = await prepareChildAgentDir({
-          childId: this.options.childId,
-          contextBudget: this.options.contextBudget,
-          modelContextWindow: this.options.modelContextWindow,
-          modelKey: this.options.modelKey,
-        });
-        if (prepared) {
-          this.cleanupAgentDir = prepared.cleanup;
-          args.push("--agent-dir", prepared.dir);
-          childEnv.PI_CODING_AGENT_DIR = prepared.dir;
-        }
-      }
 
       args.push("--print", "--", prompt);
 
@@ -299,7 +218,6 @@ export class ChildAgent {
       await this.setupDebug(args, childEnv, token);
       if (this.finished || this.cancelled) {
         this.closeDebug();
-        await this.cleanupAgentDirNow();
         await this.server.close().catch(() => {});
         return;
       }
@@ -357,7 +275,6 @@ export class ChildAgent {
     } catch (err) {
       await this.server?.close().catch(() => {});
       this.closeDebug();
-      await this.cleanupAgentDirNow();
       throw err;
     }
   }
@@ -393,11 +310,10 @@ export class ChildAgent {
         this.cancelTimer = undefined;
       }
       const proc = this.proc;
-      const descendantPids = [...collectActiveDescendantPids(this.delegationSummary)];
       this.cancelTimer = setTimeout(() => {
         this.cancelTimer = undefined;
         if (!this.finished && !isProcessExited(proc)) {
-          terminateProcess(proc, this.detached, descendantPids);
+          terminateProcess(proc, this.detached);
         }
       }, CANCEL_GRACE_MS);
       this.cancelTimer.unref?.();
@@ -436,7 +352,6 @@ export class ChildAgent {
       type: "question",
       childId: this.options.childId,
       ...(this.options.title ? { title: this.options.title } : {}),
-      depth: this.options.depth,
       question,
     });
   }
@@ -494,11 +409,7 @@ export class ChildAgent {
     this.status = "timeout";
     this.debugEvent({ type: "timeout" });
     if (this.proc && !isProcessExited(this.proc)) {
-      terminateProcess(
-        this.proc,
-        this.detached,
-        [...collectActiveDescendantPids(this.delegationSummary)],
-      );
+      terminateProcess(this.proc, this.detached);
     } else {
       this.finish("timeout", this.proc?.exitCode ?? null);
     }
@@ -517,18 +428,15 @@ export class ChildAgent {
       const meta = {
         childId: this.options.childId,
         title: this.options.title,
-        depth: this.options.depth,
-        maxDepth: this.options.maxDepth,
         serial: this.options.serial,
         model: this.options.model,
         thinking: this.options.thinking,
         cwd: this.options.cwd,
         args,
         env: {
-          [ENV_DEPTH]: childEnv[ENV_DEPTH],
-          [ENV_MAX_DEPTH]: childEnv[ENV_MAX_DEPTH],
+          [ENV_ROLE]: childEnv[ENV_ROLE],
           [ENV_SERIAL]: childEnv[ENV_SERIAL],
-          [ENV_CHILD_ID]: childEnv[ENV_CHILD_ID],
+          [ENV_TITLE]: childEnv[ENV_TITLE],
           [ENV_IPC]: childEnv[ENV_IPC],
           [ENV_TOKEN]: token ? "[redacted]" : undefined,
         },
@@ -543,7 +451,6 @@ export class ChildAgent {
       this.debugEvent({
         type: "spawn",
         childId: this.options.childId,
-        depth: this.options.depth,
         title: this.options.title,
         model: this.options.model,
         thinking: this.options.thinking,
@@ -562,12 +469,6 @@ export class ChildAgent {
     } catch {
       // Debug logging must never break orchestration.
     }
-  }
-
-  private async cleanupAgentDirNow(): Promise<void> {
-    const cleanup = this.cleanupAgentDir;
-    this.cleanupAgentDir = undefined;
-    if (cleanup) await cleanup().catch(() => {});
   }
 
   private closeDebug(): void {
@@ -612,7 +513,6 @@ export class ChildAgent {
     const text = formatChildResult({
       childId: this.options.childId,
       title: this.options.title,
-      depth: this.options.depth,
       model: this.options.model,
       thinking: this.options.thinking,
       status,
@@ -620,7 +520,6 @@ export class ChildAgent {
       elapsedMs,
       snap,
       stderr: this.stderr,
-      delegation: this.delegationSummary,
     });
     const error =
       snap.errorMessage ??
@@ -631,7 +530,6 @@ export class ChildAgent {
     const result: ChildResult = {
       childId: this.options.childId,
       ...(this.options.title ? { title: this.options.title } : {}),
-      depth: this.options.depth,
       status,
       text,
       ...(error ? { error } : {}),
@@ -644,7 +542,6 @@ export class ChildAgent {
       inputTokens: snap.inputTokens,
       outputTokens: snap.outputTokens,
       elapsedMs,
-      ...(this.delegationSummary ? { delegation: this.delegationSummary } : {}),
     };
     this.debugEvent({
       type: "finish",
@@ -656,7 +553,6 @@ export class ChildAgent {
       error: snap.errorMessage,
     });
     this.closeDebug();
-    void this.cleanupAgentDirNow();
     this.resolveTerminal(result);
     void this.server?.close().catch(() => {});
 
@@ -665,7 +561,6 @@ export class ChildAgent {
         type: status,
         childId: this.options.childId,
         ...(this.options.title ? { title: this.options.title } : {}),
-        depth: this.options.depth,
         result,
       });
     }

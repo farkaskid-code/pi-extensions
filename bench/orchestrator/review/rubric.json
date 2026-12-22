@@ -165,22 +165,6 @@
       "files": ["extensions/awareness/src/index.ts", "extensions/ui-changes/src/lib/tool-format.ts"],
       "keywords": ["status", "footer", "ui-changes", "preview", "pollut"],
       "minKeywords": 2
-    },
-    {
-      "id": "orchestrator-agent-dir-symlink",
-      "extension": "orchestrator",
-      "severity": "low",
-      "files": ["extensions/orchestrator/src/lib/agent-dir.ts"],
-      "keywords": ["symlink", "models.json", "auth.json", "copy", "parent"],
-      "minKeywords": 2
-    },
-    {
-      "id": "orchestrator-context-lease-scope",
-      "extension": "orchestrator",
-      "severity": "low",
-      "files": ["extensions/orchestrator/src/lib/ipc.ts"],
-      "keywords": ["lease", "release", "connection", "scope", "context"],
-      "minKeywords": 2
     }
   ]
 }

@@ -6,38 +6,10 @@ import { ChildAgent } from "../extensions/orchestrator/src/lib/child.ts";
 import { ENV_BIN } from "../extensions/orchestrator/src/lib/limits.ts";
 
 const FAKE_HANG_CHILD = `#!/usr/bin/env node
-import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
 
 const prompt = process.argv.join(" ");
-if (prompt.includes("SPAWN_GRANDCHILD")) {
-  const address = process.env.PI_ORCHESTRATOR_IPC;
-  const token = process.env.PI_ORCHESTRATOR_TOKEN;
-  const [host, portText] = address.split(":");
-  const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-    detached: true,
-    stdio: "ignore",
-  });
-  grand.unref();
-  const socket = createConnection({ host, port: Number(portText) });
-  socket.setEncoding("utf8");
-  socket.on("connect", () => {
-    socket.write(JSON.stringify({ type: "hello", token }) + "\\n");
-    socket.end(JSON.stringify({
-      type: "summary",
-      children: [{
-        childId: "s1.1",
-        depth: 2,
-        status: "running",
-        elapsedMs: 0,
-        turns: 0,
-        toolCalls: 0,
-        pid: grand.pid,
-      }],
-    }) + "\\n");
-  });
-  socket.on("error", () => {});
-} else if (prompt.includes("ASK_THEN_HANG")) {
+if (prompt.includes("ASK_THEN_HANG")) {
   const address = process.env.PI_ORCHESTRATOR_IPC;
   const token = process.env.PI_ORCHESTRATOR_TOKEN;
   const [host, portText] = address.split(":");
@@ -81,8 +53,6 @@ function makeChild(
 ): ChildAgent {
   return new ChildAgent({
     childId: "s1",
-    depth: 1,
-    maxDepth: 1,
     serial: false,
     task,
     cwd: tempDir ?? process.cwd(),
@@ -118,32 +88,6 @@ describe("ChildAgent lifecycle", () => {
     const result = await child.cancel("stop");
     await startPromise;
     expect(result.status).toBe("cancelled");
-  });
-
-  it("kills active detached descendants when cancelling", async () => {
-    await installHangChild();
-    const child = makeChild("SPAWN_GRANDCHILD", 5000);
-    await child.start();
-    let grandPid: number | undefined;
-    for (let i = 0; i < 50; i++) {
-      grandPid = child.getSummary().delegation?.[0]?.pid;
-      if (grandPid) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    expect(grandPid).toBeTruthy();
-    const result = await child.cancel("stop");
-    expect(result.status).toBe("cancelled");
-    let alive = true;
-    for (let i = 0; i < 50; i++) {
-      try {
-        process.kill(grandPid!, 0);
-      } catch {
-        alive = false;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    expect(alive).toBe(false);
   });
 
   it("pauses the timeout while waiting for a parent answer and resumes after", async () => {

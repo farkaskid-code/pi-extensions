@@ -1,11 +1,15 @@
 {
   "name": "pi-orchestrator",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
-  "description": "Work orchestrator mode: user-facing orchestrator delegates work to a dynamic tree of headless Pi subagents with hierarchical question bubbling.",
-  "keywords": ["pi-package"],
+  "description": "Work orchestrator mode: user-facing orchestrator delegates work to headless Pi subagents with question bubbling.",
+  "keywords": [
+    "pi-package"
+  ],
   "pi": {
-    "extensions": ["./src/index.ts"]
+    "extensions": [
+      "./src/index.ts"
+    ]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

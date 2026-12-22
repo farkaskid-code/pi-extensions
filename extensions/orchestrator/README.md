@@ -17,13 +17,11 @@ Or start enabled with `--orchestrator` / `--orchestrator-serial`.
 ## How it works
 
 - Top-level active tools are only `spawn_subagent`, `wait_subagent`, `answer_subagent`, `list_subagents`, `cancel_subagent`, and `ask_user`. Direct work tools are blocked.
-- Subagents are headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator>` processes with their own context window.
-- Subagents can spawn their own children until `maxDepth`. Leaf workers only get `ask_parent` plus normal work tools.
+- Subagents are headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator>` processes with their own context window. They get normal work tools plus `ask_parent`; they cannot spawn further subagents.
 - Questions bubble up: child `ask_parent` → parent `wait_subagent`/`answer_subagent` → top-level `ask_user` if nobody can answer.
-- Serial mode forces one active child per agent and makes `spawn_subagent`/`answer_subagent` block until the child yields (question or completion).
-- Child IDs are hierarchical (`s1`, `s1.1`, `s1.1.1`), and children report their delegation subtree so `list_subagents({ recursive: true })` can show the full tree.
-- `spawn_subagent` accepts `allowSubagents: false`, `depthBudget`, `timeoutMs`, or a per-spawn `contextBudget` override.
-- When `contextBudgetTotal > 0`, active context-token leases are allocated across `serverContextSlots`; children get per-child compaction overrides so they compact before exceeding their budget.
+- Serial mode forces one active child per agent and makes `spawn_subagent`/`answer_subagent` block until the child yields (question or completion). Use it for a single-slot local inference server.
+- Parallel mode returns immediately from `spawn_subagent`; the parent waits with `wait_subagent`. Keep `maxConcurrency` at or below the number of server slots.
+- Children use the model's full context window and Pi's normal compaction. There is no per-child context-token budgeting.
 - Completed child results are retained and can be re-fetched with `wait_subagent({ childId })`.
 - Set `debugDir` / `PI_ORCHESTRATOR_DEBUG_DIR` to capture per-child meta, raw JSONL/stderr, and lifecycle events.
 
@@ -35,20 +33,10 @@ Or start enabled with `--orchestrator` / `--orchestrator-serial`.
 {
   "model": "inherit",
   "thinking": "inherit",
-  "modelByDepth": {},
-  "thinkingByDepth": {},
-  "maxDepth": 3,
   "maxConcurrency": 2,
   "maxChildren": 8,
-  "maxTotalAgents": 16,
-  "contextBudgetTotal": 0,
-  "contextBudgetReserve": 16000,
-  "serverContextSlots": 1,
-  "defaultChildContextBudget": 0,
   "timeoutMs": 900000,
   "serial": false,
-  "healthUrl": null,
-  "childExtensions": [],
   "defaultEnabled": false
 }
 ```

@@ -21,7 +21,6 @@ export interface ChildQuestion {
 export interface ChildResult {
   childId: string;
   title?: string;
-  depth: number;
   status: ChildStatus;
   text: string;
   error?: string;
@@ -34,13 +33,11 @@ export interface ChildResult {
   inputTokens: number;
   outputTokens: number;
   elapsedMs: number;
-  delegation?: ChildSummary[];
 }
 
 export interface ChildSummary {
   childId: string;
   title?: string;
-  depth: number;
   status: ChildStatus;
   elapsedMs: number;
   turns: number;
@@ -48,7 +45,6 @@ export interface ChildSummary {
   lastTool?: string;
   pendingQuestion?: string;
   pid?: number;
-  delegation?: ChildSummary[];
 }
 
 export type ChildEvent =
@@ -56,14 +52,12 @@ export type ChildEvent =
       type: "question";
       childId: string;
       title?: string;
-      depth: number;
       question: ChildQuestion;
     }
   | {
       type: "completed" | "failed" | "timeout" | "cancelled";
       childId: string;
       title?: string;
-      depth: number;
       result: ChildResult;
     };
 
@@ -73,7 +67,6 @@ export type ManagerEvent =
       type: "spawned";
       childId: string;
       title?: string;
-      depth: number;
     }
   | {
       type: "needs_answer";

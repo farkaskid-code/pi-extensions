@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 - 2026-12-22
+
+- Simplified to the validated core: top-level orchestrator + flat headless workers.
+- Removed recursive subagent trees, hierarchical IDs, delegation summaries, shared total-agent budget server, and per-depth model/thinking maps.
+- Removed context-token budgeting, slot-aware concurrency math, per-child agent directories, and compaction overrides. Children now use the model's full context window; set `maxConcurrency` to the number of server slots.
+- Removed `healthUrl`, `childExtensions`, `maxDepth`, `maxTotalAgents`, `allowSubagents`, `depthBudget`, and `contextBudget` config/spawn options.
+- Kept serial/parallel modes, question bubbling, timeouts, cancellation, abort handling, debug logging, progress updates, and retained results.
+
 ## 0.6.1 - 2026-12-21
 
 - Raised the maximum per-child timeout from 30 to 60 minutes for long local review/implementation tasks.

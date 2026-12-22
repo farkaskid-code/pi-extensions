@@ -130,10 +130,8 @@ const SUITES = {
     hiddenFile: path.join(HERE, "hidden/feature.test.js"),
     prompt: NOTES_PROMPT,
     orchestratorConfig: {
-      maxDepth: 2,
       maxConcurrency: 1,
       maxChildren: 4,
-      maxTotalAgents: 6,
       timeoutMs: 1200000,
     },
   },
@@ -142,10 +140,8 @@ const SUITES = {
     hiddenFile: path.join(HERE, "beefy/hidden/feature.test.js"),
     prompt: BEEFY_PROMPT,
     orchestratorConfig: {
-      maxDepth: 3,
       maxConcurrency: 1,
       maxChildren: 4,
-      maxTotalAgents: 8,
       timeoutMs: 1200000,
     },
   },
@@ -154,10 +150,8 @@ const SUITES = {
     prompt: REVIEW_PROMPT,
     rubricFile: path.join(HERE, "review/rubric.json"),
     orchestratorConfig: {
-      maxDepth: 2,
       maxConcurrency: 2,
       maxChildren: 8,
-      maxTotalAgents: 12,
       timeoutMs: 3600000,
       serial: false,
     },
@@ -181,10 +175,6 @@ function parseArgs(argv) {
     model: DEFAULT_MODEL,
     thinking: "high",
     timeoutMs: 2700000,
-    contextBudgetTotal: 0,
-    contextBudgetReserve: 16000,
-    serverContextSlots: 1,
-    defaultChildContextBudget: 0,
     serial: undefined,
     maxConcurrency: undefined,
     progress: true,
@@ -199,10 +189,6 @@ function parseArgs(argv) {
     else if (a === "--model") opts.model = argv[++i];
     else if (a === "--thinking") opts.thinking = argv[++i];
     else if (a === "--timeout") opts.timeoutMs = Number(argv[++i]);
-    else if (a === "--context-budget-total") opts.contextBudgetTotal = Number(argv[++i]);
-    else if (a === "--context-budget-reserve") opts.contextBudgetReserve = Number(argv[++i]);
-    else if (a === "--server-slots") opts.serverContextSlots = Number(argv[++i]);
-    else if (a === "--default-child-context-budget") opts.defaultChildContextBudget = Number(argv[++i]);
     else if (a === "--serial") opts.serial = true;
     else if (a === "--parallel") opts.serial = false;
     else if (a === "--max-concurrency") opts.maxConcurrency = Number(argv[++i]);
@@ -272,7 +258,7 @@ function summarizeToolArgs(name, args = {}) {
   if (name === "wait_subagent") return args.childId ? `child=${args.childId}` : "any child";
   if (name === "answer_subagent") return `child=${args.childId}`;
   if (name === "cancel_subagent") return `child=${args.childId}`;
-  if (name === "list_subagents") return args.recursive ? "recursive" : "";
+  if (name === "list_subagents") return "";
   if (name === "ask_user") return String(args.question ?? "").slice(0, 80);
   if (name === "read" || name === "write" || name === "edit") return String(args.path ?? "");
   if (name === "bash") return String(args.command ?? "").replace(/\s+/g, " ").slice(0, 80);
@@ -564,7 +550,6 @@ async function collectMetrics(runDir, arm) {
   const top = parseJsonlMetrics(topText);
   const total = { ...top };
   let childCount = 0;
-  let maxDepth = 0;
   const debugDir = path.join(runDir, "debug");
   if (arm === "orchestrator" && existsSync(debugDir)) {
     const files = await readdir(debugDir);
@@ -574,16 +559,10 @@ async function collectMetrics(runDir, arm) {
         addMetrics(total, parseJsonlMetrics(text));
       } else if (file.endsWith(".meta.json")) {
         childCount++;
-        try {
-          const meta = JSON.parse(await readFile(path.join(debugDir, file), "utf8"));
-          if (typeof meta.depth === "number") maxDepth = Math.max(maxDepth, meta.depth);
-        } catch {
-          // ignore malformed meta
-        }
       }
     }
   }
-  return { top, total, childCount, maxDepth };
+  return { top, total, childCount };
 }
 
 async function main() {
@@ -613,10 +592,6 @@ async function main() {
           model: "inherit",
           thinking: opts.thinking,
           ...suite.orchestratorConfig,
-          contextBudgetTotal: opts.contextBudgetTotal,
-          contextBudgetReserve: opts.contextBudgetReserve,
-          serverContextSlots: opts.serverContextSlots,
-          defaultChildContextBudget: opts.defaultChildContextBudget,
           serial: opts.serial ?? suite.orchestratorConfig.serial,
           maxConcurrency:
             opts.maxConcurrency ?? suite.orchestratorConfig.maxConcurrency,
@@ -707,12 +682,6 @@ async function main() {
     seed: opts.seed,
     model: opts.model,
     thinking: opts.thinking,
-    contextBudget: {
-      total: opts.contextBudgetTotal,
-      reserve: opts.contextBudgetReserve,
-      serverSlots: opts.serverContextSlots,
-      defaultChild: opts.defaultChildContextBudget,
-    },
     serial: opts.serial ?? suite.orchestratorConfig.serial,
     maxConcurrency:
       opts.maxConcurrency ?? suite.orchestratorConfig.maxConcurrency,
