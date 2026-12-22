@@ -5,7 +5,6 @@ export function createEventBus() {
       const list = listeners.get(event) ?? [];
       list.push(handler);
       listeners.set(event, list);
-      // BUG: does not return an unsubscribe function.
     },
     emit(event, payload) {
       const list = listeners.get(event) ?? [];

@@ -3,7 +3,6 @@ import { MAX_TAGS } from "./config.js";
 export function normalizeTags(tags) {
   if (tags === undefined) return [];
   if (!Array.isArray(tags)) throw new TypeError("tags must be an array");
-  // BUG: no trim/lowercase/dedupe, no non-string validation, no MAX_TAGS limit.
   return tags;
 }
 
@@ -42,7 +41,6 @@ export function updateBookmark(bookmark, patch, options = {}) {
   const merged = {
     title: patch.title ?? bookmark.title,
     url: patch.url ?? bookmark.url,
-    // BUG: omitted tags reset to [] instead of preserving existing tags.
     tags: patch.tags ?? [],
   };
   const validated = validateBookmarkInput(merged);

@@ -9,6 +9,5 @@ export function toCsv(bookmarks) {
       bookmark.status,
     ].join(","),
   );
-  // BUG: no CSV quoting/escaping for commas, quotes, or newlines.
   return `${[header, ...rows].join("\n")}\n`;
 }

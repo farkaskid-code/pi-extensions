@@ -2,7 +2,6 @@ export function createSearchIndex() {
   const docs = new Map();
 
   function upsert(bookmark) {
-    // BUG: tags are not indexed.
     docs.set(bookmark.id, `${bookmark.title} ${bookmark.url}`.toLowerCase());
   }
 

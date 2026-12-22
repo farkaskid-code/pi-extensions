@@ -7,7 +7,6 @@ export function mergeBookmarks(local, remote) {
       byId.set(bookmark.id, bookmark);
       continue;
     }
-    // BUG: always prefers remote and drops local tags, ignoring updatedAt.
     byId.set(bookmark.id, { ...existing, ...bookmark });
   }
   return [...byId.values()];

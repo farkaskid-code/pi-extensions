@@ -20,7 +20,6 @@ export function createStore(initialBookmarks = []) {
     },
     save(filePath) {
       mkdirSync(dirname(filePath), { recursive: true });
-      // BUG: writes version 1 instead of DATA_VERSION (2).
       writeFileSync(
         filePath,
         `${JSON.stringify({ version: 1, bookmarks: [...bookmarks.values()] }, null, 2)}\n`,
@@ -35,7 +34,6 @@ export function createStore(initialBookmarks = []) {
       bookmarks.clear();
       for (const bookmark of raw.bookmarks) {
         if (bookmark && typeof bookmark === "object" && typeof bookmark.id === "string") {
-          // BUG: no v1 migration defaults for tags/status/audit.
           bookmarks.set(bookmark.id, bookmark);
         }
       }

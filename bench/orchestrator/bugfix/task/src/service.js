@@ -33,11 +33,9 @@ export function createService(
   function updateBookmarkById(id, patch, options = {}) {
     const existing = getBookmark(id);
     const candidate = { ...existing, ...patch };
-    // BUG: mutates store before validation; failed updates corrupt state.
     store.put(candidate);
     const updated = updateBookmark(existing, patch, options);
     store.put(updated);
-    // BUG: search index is not updated.
     audit.record({
       bookmarkId: id,
       action: "updated",
@@ -50,13 +48,11 @@ export function createService(
 
   function deleteBookmark(id) {
     if (!store.remove(id)) throw new Error(`Bookmark not found: ${id}`);
-    // BUG: search index is not updated.
     events.emit("deleted", { id });
   }
 
   function transition(id, status, options = {}) {
     const bookmark = getBookmark(id);
-    // BUG: no validation of allowed transitions or unknown statuses.
     const updated = {
       ...bookmark,
       status,
@@ -82,7 +78,6 @@ export function createService(
       options,
     );
     store.put(updated);
-    // BUG: search index is not updated.
     audit.record({
       bookmarkId: id,
       action: "tag_added",
@@ -101,8 +96,6 @@ export function createService(
       options,
     );
     store.put(updated);
-    // BUG: search index is not updated.
-    // BUG: missing tag_removed audit entry.
     events.emit("tag_removed", updated);
     return updated;
   }

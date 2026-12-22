@@ -8,7 +8,6 @@ export function createAuditLog() {
         id: `audit_${entries.length + 1}`,
         bookmarkId,
         action,
-        // BUG: actor defaults to undefined instead of DEFAULT_ACTOR.
         actor: actor ?? undefined,
         at: new Date().toISOString(),
         details: details ?? {},

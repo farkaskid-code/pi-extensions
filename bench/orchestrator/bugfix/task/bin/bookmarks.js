@@ -58,7 +58,6 @@ function main() {
     const tag = takeOption(args, "--tag");
     const query = takeOption(args, "--query");
     takeOption(args, "--status");
-    // BUG: ignores --tag and --status filters.
     const bookmarks = service.list({ query });
     for (const bookmark of bookmarks) {
       console.log(`- ${bookmark.id} | ${bookmark.title} | tags: ${formatTags(bookmark.tags)}`);
@@ -73,7 +72,6 @@ function main() {
     console.log(`title: ${bookmark.title}`);
     console.log(`url: ${bookmark.url}`);
     console.log(`status: ${bookmark.status}`);
-    // BUG: missing tags line.
     return;
   }
 
