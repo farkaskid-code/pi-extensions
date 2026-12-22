@@ -38,12 +38,14 @@ describe("system prompt sections", () => {
     expect(parallel).toContain("Do not spawn a separate recon subagent solely to read a spec file");
     expect(parallel).toContain("Avoid over-delegation");
     expect(parallel).toContain("no UI is available");
+    expect(parallel).toContain("consider an independent verification pass");
 
     const serial = buildOrchestratorSystemPromptSection({ serial: true });
     expect(serial).toContain("Serial mode is enabled");
     expect(serial).toContain("at most one subagent active");
     expect(serial).toContain("spawn_subagent and answer_subagent block");
     expect(serial).toContain("Work depth-first and spawn one subagent at a time");
+    expect(serial).toContain("limits concurrency, not the total number of subagents");
     expect(serial).not.toContain("Spawn independent subtasks in parallel immediately");
 
     const serialLimited = buildOrchestratorSystemPromptSection({

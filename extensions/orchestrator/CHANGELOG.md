@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2 - 2026-12-22
+
+- Clarified in the orchestrator prompt that serial mode limits concurrency, not the total number of subagents, so sequential decomposition remains valid.
+- Added a general suggestion to consider an independent verification pass for multi-step work.
+
 ## 0.7.1 - 2026-12-22
 
 - Raised the child final-report limit from 8k to 16k characters so detailed review reports are not truncated before reaching the orchestrator.

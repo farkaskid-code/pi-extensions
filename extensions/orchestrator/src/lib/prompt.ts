@@ -35,6 +35,7 @@ export function buildOrchestratorSystemPromptSection(opts: {
   const rules = opts.serial
     ? [
         "Serial mode is enabled: work depth-first and keep at most one subagent active at a time.",
+        "Serial mode limits concurrency, not the total number of subagents: you can still decompose work into multiple sequential subagents.",
         "In serial mode, spawn_subagent and answer_subagent block until the child asks a question or finishes. Do not try to run subagents in parallel.",
       ]
     : [
@@ -76,6 +77,7 @@ export function buildOrchestratorSystemPromptSection(opts: {
     "- Use list_subagents to track active work and cancel_subagent to stop work that is no longer needed.",
     "- If ask_user reports that no UI is available, make a conservative decision and record it in your final report.",
     "- Do not claim work is complete without a subagent result confirming it.",
+    "- For multi-step work, consider an independent verification pass before reporting completion.",
     "",
     ...rules,
     "",
