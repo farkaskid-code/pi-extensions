@@ -5,7 +5,6 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gradeReview } from "./review/grade.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
@@ -80,39 +79,9 @@ Constraints:
 - Do not break existing tests or public API contracts.
 - Run the project's test suite before finishing.`;
 
-const REVIEW_PROMPT = `Perform a thorough, READ-ONLY code review of this repository. Do not modify any files.
+const REVIEW_PROMPT = `Review this repository for bugs, correctness issues, edge cases, security/trust issues, lifecycle/race issues, and violations of project conventions. Do not modify any files.
 
-Review every extension under \`extensions/\` (ui-changes, guard, lsp-diag, delegate, orchestrator, prompt-calibration, awareness) plus root configuration and tests. Read the source and relevant tests. Look for correctness bugs, edge cases, error handling gaps, security/trust issues, lifecycle/race issues, and violations of AGENTS.md conventions.
-
-Prefer one reviewer per extension so each review stays focused and finishes within its time budget.
-
-Return your final answer with a fenced JSON block using this schema:
-
-\`\`\`json
-{
-  "extensions": {
-    "ui-changes": {
-      "summary": "brief assessment",
-      "findings": [
-        {
-          "severity": "high|medium|low",
-          "file": "extensions/...",
-          "line": 123,
-          "title": "short finding title",
-          "evidence": "why this is a real issue",
-          "fix": "suggested fix"
-        }
-      ]
-    }
-  },
-  "root": {
-    "summary": "brief assessment of root config/tests",
-    "findings": []
-  }
-}
-\`\`\`
-
-Include all seven extension keys and \`root\`. If an extension has no findings, use an empty findings array and explain in summary. Do not modify source files.`;
+Report the most important findings with file/line evidence and suggested fixes.`;
 
 const REVIEW_SNAPSHOT_ENTRIES = [
   "extensions",
@@ -148,7 +117,6 @@ const SUITES = {
   review: {
     snapshotRepo: true,
     prompt: REVIEW_PROMPT,
-    rubricFile: path.join(HERE, "review/rubric.json"),
     orchestratorConfig: {
       maxConcurrency: 2,
       maxChildren: 12,
@@ -641,7 +609,6 @@ async function main() {
 
   let visible = null;
   let hidden = null;
-  let review = null;
   let modified = false;
 
   if (suite.snapshotRepo) {
@@ -655,12 +622,6 @@ async function main() {
           !line.includes("/.pi/orchestrator.json") &&
           !line.includes("/node_modules/"),
       );
-    review = await gradeReview({
-      runDir,
-      workDir,
-      rubricPath: suite.rubricFile,
-    });
-    await writeFile(path.join(runDir, "review-grade.json"), JSON.stringify(review, null, 2));
   } else {
     const visibleRun = spawnSync("npm", ["test"], { cwd: workDir, encoding: "utf8" });
     await writeFile(path.join(runDir, "visible-test.log"), `${visibleRun.stdout}\n${visibleRun.stderr}`);
@@ -698,7 +659,6 @@ async function main() {
     visible,
     hidden,
     modified,
-    review,
     metrics,
   };
   await writeFile(path.join(runDir, "result.json"), JSON.stringify(result, null, 2));
