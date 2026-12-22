@@ -1,4 +1,7 @@
-export function filterBookmarks(bookmarks, { tag, query, status } = {}) {
+export function filterBookmarks(
+  bookmarks,
+  { tag, query, status, sort, page, pageSize } = {},
+) {
   let result = [...bookmarks];
   if (status !== undefined) {
     result = result.filter((bookmark) => bookmark.status === status);
@@ -30,6 +33,20 @@ export function filterBookmarks(bookmarks, { tag, query, status } = {}) {
       (bookmark) =>
         bookmark.title.toLowerCase().includes(q) || bookmark.url.toLowerCase().includes(q),
     );
+  }
+
+  if (sort === "title") {
+    result.sort((a, b) => a.title.localeCompare(b.title));
+  } else if (sort === "updated") {
+    // BUG: ascending instead of newest-first.
+    result.sort((a, b) => String(a.updatedAt).localeCompare(String(b.updatedAt)));
+  }
+
+  if (page !== undefined || pageSize !== undefined) {
+    const p = page ?? 1;
+    const size = pageSize ?? 10;
+    // BUG: treats page as 0-based instead of 1-based.
+    result = result.slice(p * size, (p + 1) * size);
   }
 
   return result;

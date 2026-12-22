@@ -1,8 +1,15 @@
-import { createBookmark, updateBookmark, validateBookmarkInput } from "./model.js";
+import { createBookmark, updateBookmark } from "./model.js";
 import { createAuditLog } from "./audit.js";
 import { filterBookmarks } from "./query.js";
+import { createSearchIndex } from "./search-index.js";
+import { createEventBus } from "./events.js";
 
-export function createService(store, audit = createAuditLog()) {
+export function createService(
+  store,
+  audit = createAuditLog(),
+  index = createSearchIndex(),
+  events = createEventBus(),
+) {
   function getBookmark(id) {
     const bookmark = store.get(id);
     if (!bookmark) throw new Error(`Bookmark not found: ${id}`);
@@ -12,12 +19,14 @@ export function createService(store, audit = createAuditLog()) {
   function addBookmark(input, options = {}) {
     const bookmark = createBookmark(input, options);
     store.put(bookmark);
+    index.upsert(bookmark);
     audit.record({
       bookmarkId: bookmark.id,
       action: "created",
       actor: options.actor,
       details: { title: bookmark.title },
     });
+    events.emit("created", bookmark);
     return bookmark;
   }
 
@@ -28,17 +37,21 @@ export function createService(store, audit = createAuditLog()) {
     store.put(candidate);
     const updated = updateBookmark(existing, patch, options);
     store.put(updated);
+    // BUG: search index is not updated.
     audit.record({
       bookmarkId: id,
       action: "updated",
       actor: options.actor,
       details: {},
     });
+    events.emit("updated", updated);
     return updated;
   }
 
   function deleteBookmark(id) {
     if (!store.remove(id)) throw new Error(`Bookmark not found: ${id}`);
+    // BUG: search index is not updated.
+    events.emit("deleted", { id });
   }
 
   function transition(id, status, options = {}) {
@@ -50,12 +63,14 @@ export function createService(store, audit = createAuditLog()) {
       updatedAt: options.now ?? new Date().toISOString(),
     };
     store.put(updated);
+    index.upsert(updated);
     audit.record({
       bookmarkId: id,
       action: "transitioned",
       actor: options.actor,
       details: { from: bookmark.status, to: status },
     });
+    events.emit("transitioned", updated);
     return updated;
   }
 
@@ -67,12 +82,14 @@ export function createService(store, audit = createAuditLog()) {
       options,
     );
     store.put(updated);
+    // BUG: search index is not updated.
     audit.record({
       bookmarkId: id,
       action: "tag_added",
       actor: options.actor,
       details: { tag },
     });
+    events.emit("tag_added", updated);
     return updated;
   }
 
@@ -84,12 +101,21 @@ export function createService(store, audit = createAuditLog()) {
       options,
     );
     store.put(updated);
+    // BUG: search index is not updated.
     // BUG: missing tag_removed audit entry.
+    events.emit("tag_removed", updated);
     return updated;
   }
 
   function list(options = {}) {
     return filterBookmarks(store.list(), options);
+  }
+
+  function search(query) {
+    return index
+      .search(query)
+      .map((id) => store.get(id))
+      .filter(Boolean);
   }
 
   function history(id) {
@@ -105,6 +131,7 @@ export function createService(store, audit = createAuditLog()) {
     addTag,
     removeTag,
     list,
+    search,
     history,
   };
 }

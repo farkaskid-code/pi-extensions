@@ -90,6 +90,11 @@ Requirements:
 - Failed updates must not mutate stored state.
 - Import must reject paths outside the data directory.
 - Cache must not serve stale data after invalidation during an in-flight load.
+- Search must cover title, url, and tags and stay in sync after add/update/tag/delete.
+- Merging bookmark lists keeps the record with the newer updatedAt; on ties, union normalized tags and prefer non-empty title/url.
+- CSV export must quote fields containing commas, quotes, or newlines and double embedded quotes.
+- list supports sort ("title" ascending, "updated" newest first) and 1-based pagination (page, pageSize default 10).
+- Event bus on() must return an unsubscribe function.
 - CLI must expose tags, filters, history, and import.`;
 
 const REVIEW_PROMPT = `Review this repository for bugs, correctness issues, edge cases, security/trust issues, lifecycle/race issues, and violations of project conventions. Do not modify any files.

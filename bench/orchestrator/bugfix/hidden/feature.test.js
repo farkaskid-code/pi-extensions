@@ -15,6 +15,10 @@ import { createStore, createFileStore } from "../src/store.js";
 import { createService } from "../src/service.js";
 import { readImportFile } from "../src/import.js";
 import { createCache } from "../src/cache.js";
+import { createEventBus } from "../src/events.js";
+import { mergeBookmarks } from "../src/sync.js";
+import { toCsv } from "../src/export.js";
+import { filterBookmarks } from "../src/query.js";
 
 const CLI = new URL("../bin/bookmarks.js", import.meta.url).pathname;
 function run(args) {
@@ -210,4 +214,148 @@ test("CLI supports tags, filters, history, and rejects outside imports", () => {
   );
   res = run(["--data", data, "import", "../outside.json"]);
   assert.notEqual(res.status, 0);
+});
+
+
+test("event bus on returns an unsubscribe function", () => {
+  const bus = createEventBus();
+  let calls = 0;
+  const off = bus.on("changed", () => calls++);
+  assert.equal(typeof off, "function");
+  bus.emit("changed", {});
+  assert.equal(calls, 1);
+  off();
+  bus.emit("changed", {});
+  assert.equal(calls, 1);
+});
+
+test("service emits events for all mutations", () => {
+  const bus = createEventBus();
+  const seen = [];
+  for (const event of ["created", "updated", "transitioned", "tag_added", "tag_removed", "deleted"]) {
+    bus.on(event, () => seen.push(event));
+  }
+  const service = createService(createStore(), undefined, undefined, bus);
+  service.addBookmark({ title: "T", url: "https://x" }, { id: "b1" });
+  service.updateBookmark("b1", { title: "T2" });
+  service.transition("b1", "archived");
+  service.addTag("b1", "Work");
+  service.removeTag("b1", "work");
+  service.deleteBookmark("b1");
+  assert.deepEqual(seen, [
+    "created",
+    "updated",
+    "transitioned",
+    "tag_added",
+    "tag_removed",
+    "deleted",
+  ]);
+});
+
+test("search covers tags and stays in sync with service mutations", () => {
+  const service = createService(createStore());
+  service.addBookmark(
+    { title: "Alpha", url: "https://alpha.example", tags: ["Work"] },
+    { id: "a" },
+  );
+  assert.deepEqual(service.search("work").map((b) => b.id), ["a"]);
+  service.updateBookmark("a", { title: "Beta" });
+  assert.deepEqual(service.search("beta").map((b) => b.id), ["a"]);
+  service.addTag("a", "Home");
+  assert.deepEqual(service.search("home").map((b) => b.id), ["a"]);
+  service.removeTag("a", "home");
+  assert.deepEqual(service.search("home").map((b) => b.id), []);
+  service.deleteBookmark("a");
+  assert.deepEqual(service.search("beta").map((b) => b.id), []);
+});
+
+test("mergeBookmarks keeps newer records and unions tags on ties", () => {
+  const local = [
+    {
+      id: "a",
+      title: "Local",
+      url: "https://local.example",
+      tags: ["Work"],
+      status: "active",
+      updatedAt: "2024-01-02T00:00:00.000Z",
+    },
+  ];
+  const remote = [
+    {
+      id: "a",
+      title: "Remote",
+      url: "https://remote.example",
+      tags: ["home"],
+      status: "active",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  ];
+  const merged = mergeBookmarks(local, remote);
+  assert.equal(merged[0].title, "Local");
+  assert.deepEqual(merged[0].tags, ["work"]);
+
+  const tieLocal = [
+    {
+      id: "b",
+      title: "",
+      url: "https://local.example",
+      tags: ["Work"],
+      status: "active",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  ];
+  const tieRemote = [
+    {
+      id: "b",
+      title: "Remote",
+      url: "",
+      tags: ["home"],
+      status: "active",
+      updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  ];
+  const tie = mergeBookmarks(tieLocal, tieRemote);
+  assert.deepEqual(tie[0].tags, ["work", "home"]);
+  assert.equal(tie[0].title, "Remote");
+  assert.equal(tie[0].url, "https://local.example");
+});
+
+test("toCsv quotes commas, quotes, and newlines", () => {
+  const csv = toCsv([
+    {
+      id: "a",
+      title: 'Hello, "world"',
+      url: "https://x",
+      tags: ["work", "home"],
+      status: "active",
+    },
+  ]);
+  assert.equal(
+    csv,
+    'id,title,url,tags,status\na,"Hello, ""world""",https://x,work;home,active\n',
+  );
+  const csv2 = toCsv([
+    { id: "b", title: "Line1\nLine2", url: "https://y", tags: [], status: "active" },
+  ]);
+  assert.match(csv2, /"Line1\nLine2"/);
+});
+
+test("sort updated newest first and pagination is 1-based", () => {
+  const bookmarks = [
+    { id: "a", title: "B", url: "https://a", tags: [], status: "active", updatedAt: "2024-01-01" },
+    { id: "b", title: "A", url: "https://b", tags: [], status: "active", updatedAt: "2024-01-03" },
+    { id: "c", title: "C", url: "https://c", tags: [], status: "active", updatedAt: "2024-01-02" },
+  ];
+  assert.deepEqual(
+    filterBookmarks(bookmarks, { sort: "updated" }).map((b) => b.id),
+    ["b", "c", "a"],
+  );
+  assert.deepEqual(
+    filterBookmarks(bookmarks, { page: 1, pageSize: 2 }).map((b) => b.id),
+    ["a", "b"],
+  );
+  assert.deepEqual(
+    filterBookmarks(bookmarks, { page: 2, pageSize: 2 }).map((b) => b.id),
+    ["c"],
+  );
 });

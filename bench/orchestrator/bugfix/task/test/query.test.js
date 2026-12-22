@@ -19,3 +19,7 @@ test("filters by title/url query", () => {
   assert.deepEqual(filterBookmarks(bookmarks, { query: "beta" }).map((b) => b.id), ["b"]);
   assert.deepEqual(filterBookmarks(bookmarks, { query: "alpha.example" }).map((b) => b.id), ["a"]);
 });
+
+test("sorts by title ascending", () => {
+  assert.deepEqual(filterBookmarks(bookmarks, { sort: "title" }).map((b) => b.id), ["a", "b"]);
+});

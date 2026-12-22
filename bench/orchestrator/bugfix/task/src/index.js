@@ -6,3 +6,7 @@ export { filterBookmarks } from "./query.js";
 export { createService } from "./service.js";
 export { readImportFile } from "./import.js";
 export { createCache } from "./cache.js";
+export { createEventBus } from "./events.js";
+export { createSearchIndex } from "./search-index.js";
+export { mergeBookmarks } from "./sync.js";
+export { toCsv } from "./export.js";
