@@ -19,6 +19,11 @@ import { createEventBus } from "../src/events.js";
 import { mergeBookmarks } from "../src/sync.js";
 import { toCsv } from "../src/export.js";
 import { filterBookmarks } from "../src/query.js";
+import { createCollectionStore } from "../src/collections.js";
+import { listTags, renameTagInBookmarks } from "../src/tags.js";
+import { createBackup, restoreBackup } from "../src/backup.js";
+import { normalizeUrl, findDuplicates } from "../src/duplicates.js";
+import { parseReminder, isDue } from "../src/reminders.js";
 
 const CLI = new URL("../bin/bookmarks.js", import.meta.url).pathname;
 function run(args) {
@@ -358,4 +363,109 @@ test("sort updated newest first and pagination is 1-based", () => {
     filterBookmarks(bookmarks, { page: 2, pageSize: 2 }).map((b) => b.id),
     ["c"],
   );
+});
+
+
+test("collections reject cycles and reparent children on remove", () => {
+  const collections = createCollectionStore();
+  collections.create({ id: "a", name: "A" });
+  collections.create({ id: "b", name: "B", parentId: "a" });
+  collections.create({ id: "c", name: "C", parentId: "b" });
+  assert.throws(() => collections.move("a", "c"));
+  assert.throws(() => collections.move("b", "b"));
+  collections.remove("b");
+  assert.equal(collections.get("b"), undefined);
+  assert.equal(collections.get("c").parentId, "a");
+  assert.deepEqual(collections.path("c").map((c) => c.id), ["a", "c"]);
+});
+
+test("listTags normalizes and counts; service renameTag syncs audit/index/events", () => {
+  const bookmarks = [
+    { id: "a", tags: ["Work", "home"] },
+    { id: "b", tags: ["work"] },
+  ];
+  assert.deepEqual(listTags(bookmarks), [
+    { tag: "home", count: 1 },
+    { tag: "work", count: 2 },
+  ]);
+  const bus = createEventBus();
+  const events = [];
+  bus.on("tag_renamed", (payload) => events.push(payload));
+  const service = createService(createStore(), undefined, undefined, bus);
+  service.addBookmark(
+    { title: "A", url: "https://a.example", tags: ["Work", "home"] },
+    { id: "a" },
+  );
+  service.addBookmark(
+    { title: "B", url: "https://b.example", tags: ["work"] },
+    { id: "b" },
+  );
+  assert.deepEqual(service.listTags(), [
+    { tag: "home", count: 1 },
+    { tag: "work", count: 2 },
+  ]);
+  service.renameTag("WORK", "Office");
+  assert.deepEqual(service.getBookmark("a").tags, ["office", "home"]);
+  assert.deepEqual(service.getBookmark("b").tags, ["office"]);
+  assert.ok(
+    service.history("a").some((entry) => entry.action === "tag_renamed" && entry.actor === "system"),
+  );
+  assert.deepEqual(service.search("office").map((b) => b.id).sort(), ["a", "b"]);
+  assert.equal(events.length, 1);
+});
+
+test("restoreBackup replaces current bookmarks and migrates v1 defaults", () => {
+  const dir = mkdtempSync(join(tmpdir(), "bookmarks-hidden-backup-"));
+  const file = join(dir, "backup.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      bookmarks: [
+        {
+          id: "restored",
+          title: "Restored",
+          url: "https://restored.example",
+          createdAt: "x",
+          updatedAt: "x",
+        },
+      ],
+    }),
+    "utf8",
+  );
+  const store = createStore();
+  store.put({
+    id: "old",
+    title: "Old",
+    url: "https://old.example",
+    tags: [],
+    status: "active",
+  });
+  restoreBackup(store, file);
+  assert.deepEqual(store.list().map((b) => b.id), ["restored"]);
+  assert.deepEqual(store.get("restored").tags, []);
+  assert.equal(store.get("restored").status, "active");
+});
+
+test("normalizeUrl canonicalizes and findDuplicates groups equivalent URLs", () => {
+  assert.equal(
+    normalizeUrl(" HTTPS://Example.com/path/?utm_source=x&utm_medium=y "),
+    "https://example.com/path",
+  );
+  assert.equal(normalizeUrl("https://example.com/a/"), "https://example.com/a");
+  const groups = findDuplicates([
+    { id: "a", url: "HTTPS://Example.com/path/?utm_source=x" },
+    { id: "b", url: "https://example.com/path" },
+    { id: "c", url: "https://example.com/other" },
+  ]);
+  assert.deepEqual(groups, [["a", "b"]]);
+});
+
+test("parseReminder supports m/h/d and rejects invalid durations", () => {
+  const now = new Date("2024-01-01T00:00:00.000Z");
+  assert.equal(parseReminder("2d", now).toISOString(), "2024-01-03T00:00:00.000Z");
+  assert.equal(parseReminder("90m", now).toISOString(), "2024-01-01T01:30:00.000Z");
+  assert.throws(() => parseReminder("1w", now));
+  assert.throws(() => parseReminder("-1h", now));
+  assert.equal(isDue(new Date("2024-01-01T00:00:00.000Z"), now), true);
 });

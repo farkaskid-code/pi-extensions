@@ -95,6 +95,11 @@ Requirements:
 - CSV export must quote fields containing commas, quotes, or newlines and double embedded quotes.
 - list supports sort ("title" ascending, "updated" newest first) and 1-based pagination (page, pageSize default 10).
 - Event bus on() must return an unsubscribe function.
+- Collections form a tree: moving a collection into itself or a descendant must throw; removing a collection moves its children to the removed collection's parent.
+- Tag management: listTags returns normalized unique tags with counts sorted by tag; renameTag(old, new) renames across all bookmarks, normalizes/dedupes tags, records audit action tag_renamed, updates the search index, and emits a tag_renamed event.
+- Backup restore replaces current bookmarks and applies v1 migration defaults.
+- Duplicate detection normalizes URLs (trim, lowercase scheme/host, remove trailing slash, drop utm_* query params) and returns groups of duplicate ids.
+- Reminders: parseReminder supports m/h/d durations and rejects invalid/negative input; isDue compares dates.
 - CLI must expose tags, filters, history, and import; get output must include a tags line.`;
 
 const REVIEW_PROMPT = `Review this repository for bugs, correctness issues, edge cases, security/trust issues, lifecycle/race issues, and violations of project conventions. Do not modify any files.

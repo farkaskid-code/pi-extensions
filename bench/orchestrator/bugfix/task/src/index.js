@@ -10,3 +10,8 @@ export { createEventBus } from "./events.js";
 export { createSearchIndex } from "./search-index.js";
 export { mergeBookmarks } from "./sync.js";
 export { toCsv } from "./export.js";
+export { createCollectionStore } from "./collections.js";
+export { listTags, renameTagInBookmarks, mergeTagsInBookmarks, normalizeTagList } from "./tags.js";
+export { createBackup, restoreBackup } from "./backup.js";
+export { normalizeUrl, findDuplicates } from "./duplicates.js";
+export { parseReminder, isDue } from "./reminders.js";

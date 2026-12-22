@@ -3,6 +3,8 @@ import { createAuditLog } from "./audit.js";
 import { filterBookmarks } from "./query.js";
 import { createSearchIndex } from "./search-index.js";
 import { createEventBus } from "./events.js";
+import { listTags as listTagsFromBookmarks, renameTagInBookmarks } from "./tags.js";
+import { findDuplicates as findDuplicateGroups } from "./duplicates.js";
 
 export function createService(
   store,
@@ -104,6 +106,20 @@ export function createService(
     return filterBookmarks(store.list(), options);
   }
 
+  function listTags() {
+    return listTagsFromBookmarks(store.list());
+  }
+
+  function renameTag(oldTag, newTag, options = {}) {
+    const updated = renameTagInBookmarks(store.list(), oldTag, newTag);
+    for (const bookmark of updated) store.put(bookmark);
+    return updated;
+  }
+
+  function findDuplicates() {
+    return findDuplicateGroups(store.list());
+  }
+
   function search(query) {
     return index
       .search(query)
@@ -124,6 +140,9 @@ export function createService(
     addTag,
     removeTag,
     list,
+    listTags,
+    renameTag,
+    findDuplicates,
     search,
     history,
   };
