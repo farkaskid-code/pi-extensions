@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { cp, mkdir, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,6 +81,8 @@ Constraints:
 
 const REVIEW_PROMPT = `Review this repository for bugs, correctness issues, edge cases, security/trust issues, lifecycle/race issues, and violations of project conventions. Do not modify any files.
 
+Work only within the current working directory. Do not inspect the original repository, the benchmark harness, or paths outside the current working directory. You may inspect \`node_modules\` inside the working directory only for targeted host API verification; do not browse it broadly.
+
 Report the most important findings with file/line evidence and suggested fixes.`;
 
 const REVIEW_SNAPSHOT_ENTRIES = [
@@ -91,6 +93,7 @@ const REVIEW_SNAPSHOT_ENTRIES = [
   "vitest.config.ts",
   "README.md",
   "AGENTS.md",
+  ".gitignore",
 ];
 
 const SUITES = {
@@ -538,7 +541,8 @@ async function main() {
   const suite = SUITES[opts.suite];
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const runDir = path.join(opts.out, `${opts.suite}-${opts.arm}-s${opts.seed}-${stamp}`);
-  const workDir = path.join(runDir, "work");
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pi-orch-bench-"));
+  const workDir = path.join(tempRoot, "work");
   const debugDir = path.join(runDir, "debug");
   const agentDir = path.join(runDir, "agent");
   const snapshotDir = path.join(runDir, "snapshot");
@@ -546,6 +550,14 @@ async function main() {
   if (suite.snapshotRepo) {
     await copyReviewSnapshot(snapshotDir);
     await cp(snapshotDir, workDir, { recursive: true });
+    const repoNodeModules = path.join(REPO, "node_modules");
+    if (existsSync(repoNodeModules)) {
+      await symlink(
+        repoNodeModules,
+        path.join(workDir, "node_modules"),
+        process.platform === "win32" ? "junction" : "dir",
+      ).catch(() => {});
+    }
   } else {
     await cp(suite.taskDir, workDir, { recursive: true });
   }
@@ -612,16 +624,15 @@ async function main() {
   let modified = false;
 
   if (suite.snapshotRepo) {
-    const diff = spawnSync("diff", ["-ruN", snapshotDir, workDir], { encoding: "utf8" });
+    const diff = spawnSync(
+      "diff",
+      ["-ruN", "--exclude=node_modules", "--exclude=.pi", snapshotDir, workDir],
+      { encoding: "utf8" },
+    );
     await writeFile(path.join(runDir, "diff.patch"), diff.stdout ?? "");
     modified = (diff.stdout ?? "")
       .split("\n")
-      .some(
-        (line) =>
-          line.startsWith("diff ") &&
-          !line.includes("/.pi/orchestrator.json") &&
-          !line.includes("/node_modules/"),
-      );
+      .some((line) => line.startsWith("diff "));
   } else {
     const visibleRun = spawnSync("npm", ["test"], { cwd: workDir, encoding: "utf8" });
     await writeFile(path.join(runDir, "visible-test.log"), `${visibleRun.stdout}\n${visibleRun.stderr}`);
@@ -665,8 +676,8 @@ async function main() {
   console.log(JSON.stringify(result, null, 2));
 
   if (!opts.keep) {
-    // Keep logs/diff/results; remove the large working copy.
-    await rm(workDir, { recursive: true, force: true });
+    // Keep logs/diff/results; remove the temporary working copy.
+    await rm(tempRoot, { recursive: true, force: true });
   }
 }
 
