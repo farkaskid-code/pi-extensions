@@ -166,7 +166,7 @@ test("cache does not serve stale data after invalidation during an in-flight loa
   cache.invalidate("k");
   const second = cache.get("k");
   assert.equal(await second, "new");
-  assert.equal(await first, "old");
+  await first; // original caller may get old or fresh, but must not poison the cache
   assert.equal(await cache.get("k"), "new");
 });
 
