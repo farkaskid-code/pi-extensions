@@ -79,6 +79,19 @@ Constraints:
 - Do not break existing tests or public API contracts.
 - Run the project's test suite before finishing.`;
 
+const BUGFIX_PROMPT = `Audit this repository for correctness, edge-case, security, and lifecycle bugs. Fix the issues you find without breaking existing behavior. Run the test suite before finishing.
+
+Requirements:
+- Tags are normalized by trimming, lowercasing, dropping empty strings, and deduplicating while preserving first-seen order. Tags default to []. Reject non-string tags with TypeError. Enforce MAX_TAGS from src/config.js.
+- Legacy v1 data files may lack tags and status. Loading them must use safe defaults: status "active" and a sensible default tag list. Saving must write version 2.
+- list({ tag, query, status }) filters by tag (case-insensitive), query (case-insensitive substring in title, url, or tags), and status; filters combine with AND.
+- Status transitions: active -> archived|deleted; archived -> active|deleted; deleted has no outgoing transitions. Invalid transitions must throw Error with a stable code.
+- Audit history records created, updated, transitioned, tag_added, and tag_removed with actor defaulting to the project's system actor.
+- Failed updates must not mutate stored state.
+- Import must reject paths outside the data directory.
+- Cache must not serve stale data after invalidation during an in-flight load.
+- CLI must expose tags, filters, history, and import.`;
+
 const REVIEW_PROMPT = `Review this repository for bugs, correctness issues, edge cases, security/trust issues, lifecycle/race issues, and violations of project conventions. Do not modify any files.
 
 Work only within the current working directory. Do not inspect the original repository, the benchmark harness, or paths outside the current working directory. You may inspect \`node_modules\` inside the working directory only for targeted host API verification; do not browse it broadly.
@@ -114,6 +127,16 @@ const SUITES = {
     orchestratorConfig: {
       maxConcurrency: 1,
       maxChildren: 4,
+      timeoutMs: 1200000,
+    },
+  },
+  bugfix: {
+    taskDir: path.join(HERE, "bugfix/task"),
+    hiddenFile: path.join(HERE, "bugfix/hidden/feature.test.js"),
+    prompt: BUGFIX_PROMPT,
+    orchestratorConfig: {
+      maxConcurrency: 1,
+      maxChildren: 8,
       timeoutMs: 1200000,
     },
   },
