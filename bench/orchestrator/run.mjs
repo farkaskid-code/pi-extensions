@@ -83,7 +83,7 @@ const BUGFIX_PROMPT = `Audit this repository for correctness, edge-case, securit
 
 Requirements:
 - Tags are normalized by trimming, lowercasing, dropping empty strings, and deduplicating while preserving first-seen order. Tags default to []. Reject non-string tags with TypeError. Enforce MAX_TAGS from src/config.js.
-- Legacy v1 data files may lack tags and status. Loading them must use safe defaults: status "active" and a sensible default tag list. Saving must write version 2.
+- Legacy v1 data files may lack tags and status. Loading them must use safe defaults: status "active" and tags []. Saving must write version 2.
 - list({ tag, query, status }) filters by tag (case-insensitive), query (case-insensitive substring in title, url, or tags), and status; filters combine with AND.
 - Status transitions: active -> archived|deleted; archived -> active|deleted; deleted has no outgoing transitions. Invalid transitions must throw Error with a stable code.
 - Audit history records created, updated, transitioned, tag_added, and tag_removed with actor defaulting to the project's system actor.
@@ -91,10 +91,11 @@ Requirements:
 - Import must reject paths outside the data directory.
 - Cache must not serve stale data after invalidation during an in-flight load.
 - Search must cover title, url, and tags and stay in sync after add/update/tag/delete.
-- Merging bookmark lists keeps the record with the newer updatedAt; on ties, union normalized tags and prefer non-empty title/url.
+- Merging bookmark lists keeps the record with the newer updatedAt and normalizes its tags; on ties, union normalized tags and prefer non-empty title/url.
 - CSV export must quote fields containing commas, quotes, or newlines and double embedded quotes.
 - list supports sort ("title" ascending, "updated" newest first) and 1-based pagination (page, pageSize default 10).
 - Event bus on() must return an unsubscribe function.
+- Service emits events for created, updated, transitioned, tag_added, tag_removed, and deleted.
 - Collections form a tree: moving a collection into itself or a descendant must throw; removing a collection moves its children to the removed collection's parent.
 - Tag management: listTags returns normalized unique tags with counts sorted by tag; renameTag(old, new) renames across all bookmarks, normalizes/dedupes tags, records audit action tag_renamed, updates the search index, and emits a tag_renamed event.
 - Backup restore replaces current bookmarks and applies v1 migration defaults.
@@ -110,10 +111,10 @@ const LONG_SESSION_PROMPT = BUGFIX_PROMPT.replace(
 - withRetry retries up to retries+1 times, stops when shouldRetry returns false, and waits baseDelayMs * 2^attempt between attempts.
 - Queue drains FIFO; if a task throws, drain rejects and remaining tasks stay queued.
 - Permissions: viewer read, editor read/write, admin read/write/admin; assertCan throws code FORBIDDEN.
-- Notifier deduplicates by id, returns false for duplicates, and preserves first-seen order.
+- Notifier deduplicates by id, returns false for duplicates, preserves first-seen order, and clear() resets notifications and dedupe state.
 - summarizeBookmarks returns total, counts by status, and normalized tag counts; service.summary exposes it.
 - renderTemplate replaces all {{key}} placeholders and throws code TEMPLATE_KEY_MISSING for missing keys.
-- Snapshot store keeps at most limit snapshots, dropping oldest; restore returns a deep copy.
+- Snapshot store keeps at most limit snapshots, dropping oldest; restore returns a deep copy and throws if the snapshot is missing.
 - CLI must expose tags, filters, history, and import; get output must include a tags line.`,
 );
 

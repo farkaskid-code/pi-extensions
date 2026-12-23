@@ -614,7 +614,7 @@ test("snapshot store enforces retention limit and returns deep copies", () => {
   store.add("four", { value: 4 });
   assert.equal(store.list().length, 3);
   assert.equal(store.list()[0].label, "two");
-  assert.throws(() => store.restore(first.id), /not found/i);
+  assert.throws(() => store.restore(first.id));
   const restored = store.restore(store.list()[0].id);
   restored.value = 99;
   assert.equal(store.restore(store.list()[0].id).value, 2);

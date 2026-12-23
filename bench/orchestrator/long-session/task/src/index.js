@@ -13,7 +13,7 @@ export { toCsv } from "./export.js";
 export { createCollectionStore } from "./collections.js";
 export { listTags, renameTagInBookmarks, mergeTagsInBookmarks, normalizeTagList } from "./tags.js";
 export { createBackup, restoreBackup } from "./backup.js";
-export { normalizeUrl, findDuplicates } from "./duplicates.js";
+export { findDuplicates } from "./duplicates.js";
 export { parseReminder, isDue } from "./reminders.js";
 export { ERROR_CODES, createError, isCodedError } from "./errors.js";
 export { parseUrl, normalizeUrl } from "./url.js";
