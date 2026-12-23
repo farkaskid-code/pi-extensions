@@ -1,0 +1,11 @@
+{
+  "name": "bookmarks-app-long",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "bookmarks": "./bin/bookmarks.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

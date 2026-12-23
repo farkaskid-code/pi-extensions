@@ -102,6 +102,21 @@ Requirements:
 - Reminders: parseReminder supports m/h/d durations and rejects invalid/negative input; isDue compares dates.
 - CLI must expose tags, filters, history, and import; get output must include a tags line.`;
 
+const LONG_SESSION_PROMPT = BUGFIX_PROMPT.replace(
+  "- CLI must expose tags, filters, history, and import; get output must include a tags line.",
+  `- Error helpers: createError(code, message) sets error.code to the requested code; isCodedError checks it.
+- URL parsing rejects non-http(s) URLs with code INVALID_URL; normalizeUrl lowercases scheme/host, removes trailing slash, and drops utm_* query params.
+- Duration parsing supports m/h/d and rejects invalid input with code INVALID_DURATION.
+- withRetry retries up to retries+1 times, stops when shouldRetry returns false, and waits baseDelayMs * 2^attempt between attempts.
+- Queue drains FIFO; if a task throws, drain rejects and remaining tasks stay queued.
+- Permissions: viewer read, editor read/write, admin read/write/admin; assertCan throws code FORBIDDEN.
+- Notifier deduplicates by id, returns false for duplicates, and preserves first-seen order.
+- summarizeBookmarks returns total, counts by status, and normalized tag counts; service.summary exposes it.
+- renderTemplate replaces all {{key}} placeholders and throws code TEMPLATE_KEY_MISSING for missing keys.
+- Snapshot store keeps at most limit snapshots, dropping oldest; restore returns a deep copy.
+- CLI must expose tags, filters, history, and import; get output must include a tags line.`,
+);
+
 const REVIEW_PROMPT = `Review this repository for bugs, correctness issues, edge cases, security/trust issues, lifecycle/race issues, and violations of project conventions. Do not modify any files.
 
 Work only within the current working directory. Do not inspect the original repository, the benchmark harness, or paths outside the current working directory. You may inspect \`node_modules\` inside the working directory only for targeted host API verification; do not browse it broadly.
@@ -148,6 +163,16 @@ const SUITES = {
       maxConcurrency: 1,
       maxChildren: 8,
       timeoutMs: 1200000,
+    },
+  },
+  "long-session": {
+    taskDir: path.join(HERE, "long-session/task"),
+    hiddenFile: path.join(HERE, "long-session/hidden/feature.test.js"),
+    prompt: LONG_SESSION_PROMPT,
+    orchestratorConfig: {
+      maxConcurrency: 1,
+      maxChildren: 12,
+      timeoutMs: 3600000,
     },
   },
   review: {
