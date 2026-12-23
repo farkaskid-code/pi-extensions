@@ -45,7 +45,7 @@ pi -e ./extensions/ui-changes    # try one extension without installing
 
 ## Installation
 
-Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes seven entrypoints (`awareness.ts`, `delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
+Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes eight entrypoints (`awareness.ts`, `delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
 
 ```bash
 pi install /home/farkaskid/Documents/development/pi-extensions
@@ -55,6 +55,7 @@ Alternatively, each extension subpackage still installs standalone (its own `ext
 
 ```bash
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/ui-changes
+pi install /home/farkaskid/Documents/development/pi-extensions/extensions/awareness
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/guard
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/lsp-diag
 pi install /home/farkaskid/Documents/development/pi-extensions/extensions/delegate

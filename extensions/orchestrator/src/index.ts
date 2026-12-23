@@ -21,7 +21,6 @@
  * Module layout: this file is wiring only. Pure logic lives in `src/lib/`.
  */
 
-import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
