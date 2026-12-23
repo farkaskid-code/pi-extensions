@@ -34,19 +34,18 @@ describe("system prompt sections", () => {
     expect(parallel).toContain("only agent that talks to the user");
     expect(parallel).toContain("ask_user");
     expect(parallel).toContain("You may run multiple subagents concurrently");
-    expect(parallel).toContain("Spawn independent subtasks in parallel");
-    expect(parallel).toContain("Do not spawn a separate recon subagent solely to read a spec file");
-    expect(parallel).toContain("Avoid over-delegation");
+    expect(parallel).toContain("Keep dependent work sequential; run independent work in parallel when allowed");
+    expect(parallel).toContain("Use recon when the repo or scope is unknown");
+    expect(parallel).toContain("Use one child for small/self-contained tasks");
     expect(parallel).toContain("no UI is available");
-    expect(parallel).toContain("consider an independent verification pass");
+    expect(parallel).toContain("prefer an independent verification pass");
 
     const serial = buildOrchestratorSystemPromptSection({ serial: true });
     expect(serial).toContain("Serial mode is enabled");
     expect(serial).toContain("at most one subagent active");
     expect(serial).toContain("spawn_subagent and answer_subagent block");
-    expect(serial).toContain("Work depth-first and spawn one subagent at a time");
     expect(serial).toContain("limits concurrency, not the total number of subagents");
-    expect(serial).not.toContain("Spawn independent subtasks in parallel immediately");
+    expect(serial).not.toContain("run independent work in parallel when allowed");
 
     const serialLimited = buildOrchestratorSystemPromptSection({
       serial: true,

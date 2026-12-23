@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3 - 2026-12-22
+
+- Generalized orchestrator prompt wording for broader task applicability: replaced spec-file/repo-specific recon guidance and absolute parallel-spawn wording with scope-based guidance.
+
 ## 0.7.2 - 2026-12-22
 
 - Clarified in the orchestrator prompt that serial mode limits concurrency, not the total number of subagents, so sequential decomposition remains valid.
