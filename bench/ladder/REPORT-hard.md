@@ -44,20 +44,23 @@ New candidates with 3-seed `low` results:
 
 ### 3-seed `low` results (18 runs)
 
+Run: `bench/ladder/results-hard-3seed-glimmer-low/`
+
 | Task | Pass | Prompt mean | Out mean | Reason mean | Turns mean | Wall mean |
 |---|---:|---:|---:|---:|---:|---:|
-| hard-json5-parser | 2/3 | 21,283 | 3,517 | 900 | 5.3 | 78.7s |
-| reasoning-assignment-2 | 3/3 | 14,537 | 372 | 28 | 3.7 | 14.6s |
-| hard-interpreter-2 | 2/3 | 84,961 | 7,026 | 1,503 | 11.7 | 151.1s |
-| reasoning-route-plan-3 | 3/3 | 17,725 | 754 | 92 | 3.7 | 22.4s |
-| hard-ts-types-3 | 2/3 | 51,687 | 3,850 | 1,885 | 10.3 | 91.4s |
-| reasoning-ceiling-3 | 2/3 | 13,024 | 1,504 | 592 | 4.7 | 34.2s |
-| **Total** | **14/18 (77.8%)** | **203,218** | **17,024** | **5,000** | **39.3** | **392.4s** |
+| hard-json5-parser | 3/3 | 29,166 | 4,241 | 1,290 | 6.3 | 91.6s |
+| reasoning-assignment-2 | 3/3 | 16,076 | 383 | 27 | 4.0 | 14.7s |
+| hard-interpreter-2 | 2/3 | 48,386 | 6,742 | 1,374 | 8.0 | 143.5s |
+| reasoning-route-plan-3 | 3/3 | 15,671 | 729 | 83 | 3.3 | 21.8s |
+| hard-ts-types-3 | 2/3 | 39,892 | 3,093 | 1,524 | 8.7 | 73.1s |
+| reasoning-ceiling-3 | 2/3 | 19,876 | 1,906 | 643 | 6.3 | 49.6s |
+| **Total** | **15/18 (83.3%)** | **169,067** | **17,093** | **4,942** | **36.7** | **394.4s** |
 
 Failures:
-- `hard-interpreter-2` s1: `unexpected character: ,` — tokenizer omitted `,` for function parameters/arguments.
-- `hard-json5-parser` s2: `Unexpected character at position 0` on `Infinity`.
-- `hard-ts-types-3` s1: `Cannot assign to 'a' because it is a read-only property` — `DeepMutable` did not recurse into nested objects.
-- `reasoning-ceiling-3` s3: wrote `1` instead of the computed tiling count.
+- `hard-interpreter-2` s2: `syntax error: unexpected character ','` — tokenizer omitted `,` for function parameters/arguments.
+- `hard-ts-types-3` s1: `Property 'push' does not exist on type 'readonly number[]'` — `DeepMutable` did not remove `readonly` from arrays.
+- `reasoning-ceiling-3` s2: wrote `281` instead of the computed tiling count.
+
+An earlier 3-seed candidate run (same six tasks, different stochastic draws) scored 14/18, with failures on `hard-interpreter-2` (comma tokenizer), `hard-json5-parser` (`Infinity`), `hard-ts-types-3` (nested `readonly`), and `reasoning-ceiling-3` (wrote `1`).
 
 This gives a useful ceiling: `low` thinking passes the medium rungs consistently but misses concrete spec details on the harder ones, while `xhigh` does not automatically fix them and can hit timeouts.
