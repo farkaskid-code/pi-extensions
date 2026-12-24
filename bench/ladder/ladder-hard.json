@@ -1,0 +1,8 @@
+[
+  { "level": 4, "type": "coding", "task": "hard-json5-parser" },
+  { "level": 4, "type": "reasoning", "task": "reasoning-assignment-2" },
+  { "level": 5, "type": "coding", "task": "hard-interpreter-2" },
+  { "level": 5, "type": "reasoning", "task": "reasoning-route-plan-3" },
+  { "level": 6, "type": "coding", "task": "hard-ts-types-3" },
+  { "level": 6, "type": "reasoning", "task": "reasoning-ceiling-3" }
+]

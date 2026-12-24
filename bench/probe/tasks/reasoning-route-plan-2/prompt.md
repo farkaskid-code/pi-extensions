@@ -1,0 +1,1 @@
+Read `README.md` and `data/map.json`. Find the minimum total cost to travel from `start` to `goal` while respecting battery capacity, optional charging, locked edges, and single-use keys. Write the minimum total cost as an integer to `answer.txt`.

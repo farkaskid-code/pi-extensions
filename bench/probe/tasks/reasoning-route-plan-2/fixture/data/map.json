@@ -1,0 +1,391 @@
+{
+  "nodes": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "start": 0,
+  "goal": 19,
+  "maxBattery": 16,
+  "keys": {
+    "3": "red",
+    "9": "blue",
+    "14": "green",
+    "17": "yellow"
+  },
+  "chargers": {
+    "2": 30,
+    "6": 15,
+    "11": 28,
+    "15": 12
+  },
+  "edges": [
+    {
+      "from": 0,
+      "to": 1,
+      "cost": 3,
+      "energy": 2
+    },
+    {
+      "from": 1,
+      "to": 2,
+      "cost": 4,
+      "energy": 2
+    },
+    {
+      "from": 2,
+      "to": 3,
+      "cost": 3,
+      "energy": 2
+    },
+    {
+      "from": 3,
+      "to": 4,
+      "cost": 4,
+      "energy": 3
+    },
+    {
+      "from": 4,
+      "to": 6,
+      "cost": 5,
+      "energy": 3
+    },
+    {
+      "from": 6,
+      "to": 9,
+      "cost": 3,
+      "energy": 5
+    },
+    {
+      "from": 9,
+      "to": 10,
+      "cost": 4,
+      "energy": 3
+    },
+    {
+      "from": 10,
+      "to": 11,
+      "cost": 5,
+      "energy": 3
+    },
+    {
+      "from": 11,
+      "to": 14,
+      "cost": 6,
+      "energy": 6,
+      "requires": "blue"
+    },
+    {
+      "from": 14,
+      "to": 13,
+      "cost": 3,
+      "energy": 2
+    },
+    {
+      "from": 13,
+      "to": 15,
+      "cost": 4,
+      "energy": 3
+    },
+    {
+      "from": 15,
+      "to": 18,
+      "cost": 2,
+      "energy": 7,
+      "requires": "green"
+    },
+    {
+      "from": 18,
+      "to": 19,
+      "cost": 2,
+      "energy": 7
+    },
+    {
+      "from": 2,
+      "to": 4,
+      "cost": 3,
+      "energy": 6
+    },
+    {
+      "from": 12,
+      "to": 0,
+      "cost": 7,
+      "energy": 8
+    },
+    {
+      "from": 12,
+      "to": 14,
+      "cost": 2,
+      "energy": 6
+    },
+    {
+      "from": 0,
+      "to": 5,
+      "cost": 9,
+      "energy": 4
+    },
+    {
+      "from": 4,
+      "to": 17,
+      "cost": 2,
+      "energy": 3
+    },
+    {
+      "from": 0,
+      "to": 9,
+      "cost": 9,
+      "energy": 3
+    },
+    {
+      "from": 14,
+      "to": 4,
+      "cost": 5,
+      "energy": 3
+    },
+    {
+      "from": 2,
+      "to": 0,
+      "cost": 11,
+      "energy": 8
+    },
+    {
+      "from": 10,
+      "to": 17,
+      "cost": 4,
+      "energy": 2
+    },
+    {
+      "from": 11,
+      "to": 17,
+      "cost": 5,
+      "energy": 3
+    },
+    {
+      "from": 18,
+      "to": 17,
+      "cost": 4,
+      "energy": 7
+    },
+    {
+      "from": 17,
+      "to": 15,
+      "cost": 8,
+      "energy": 6
+    },
+    {
+      "from": 15,
+      "to": 10,
+      "cost": 10,
+      "energy": 3
+    },
+    {
+      "from": 0,
+      "to": 13,
+      "cost": 7,
+      "energy": 3
+    },
+    {
+      "from": 17,
+      "to": 18,
+      "cost": 3,
+      "energy": 8,
+      "requires": "blue"
+    },
+    {
+      "from": 9,
+      "to": 2,
+      "cost": 3,
+      "energy": 3
+    },
+    {
+      "from": 2,
+      "to": 12,
+      "cost": 12,
+      "energy": 6
+    },
+    {
+      "from": 4,
+      "to": 15,
+      "cost": 8,
+      "energy": 5,
+      "requires": "green"
+    },
+    {
+      "from": 15,
+      "to": 4,
+      "cost": 10,
+      "energy": 7
+    },
+    {
+      "from": 18,
+      "to": 12,
+      "cost": 2,
+      "energy": 8
+    },
+    {
+      "from": 9,
+      "to": 6,
+      "cost": 8,
+      "energy": 6
+    },
+    {
+      "from": 12,
+      "to": 4,
+      "cost": 1,
+      "energy": 6
+    },
+    {
+      "from": 4,
+      "to": 9,
+      "cost": 5,
+      "energy": 2
+    },
+    {
+      "from": 6,
+      "to": 14,
+      "cost": 4,
+      "energy": 7
+    },
+    {
+      "from": 8,
+      "to": 4,
+      "cost": 11,
+      "energy": 1
+    },
+    {
+      "from": 5,
+      "to": 9,
+      "cost": 10,
+      "energy": 2,
+      "requires": "yellow"
+    },
+    {
+      "from": 9,
+      "to": 3,
+      "cost": 6,
+      "energy": 3
+    },
+    {
+      "from": 8,
+      "to": 5,
+      "cost": 1,
+      "energy": 2,
+      "requires": "red"
+    },
+    {
+      "from": 18,
+      "to": 7,
+      "cost": 8,
+      "energy": 1
+    },
+    {
+      "from": 9,
+      "to": 17,
+      "cost": 6,
+      "energy": 7
+    },
+    {
+      "from": 4,
+      "to": 8,
+      "cost": 4,
+      "energy": 1,
+      "requires": "green"
+    },
+    {
+      "from": 18,
+      "to": 14,
+      "cost": 3,
+      "energy": 5,
+      "requires": "red"
+    },
+    {
+      "from": 5,
+      "to": 9,
+      "cost": 5,
+      "energy": 6
+    },
+    {
+      "from": 7,
+      "to": 15,
+      "cost": 1,
+      "energy": 2
+    },
+    {
+      "from": 17,
+      "to": 8,
+      "cost": 12,
+      "energy": 7
+    },
+    {
+      "from": 7,
+      "to": 2,
+      "cost": 12,
+      "energy": 2
+    },
+    {
+      "from": 19,
+      "to": 12,
+      "cost": 7,
+      "energy": 5,
+      "requires": "red"
+    },
+    {
+      "from": 6,
+      "to": 16,
+      "cost": 12,
+      "energy": 5
+    },
+    {
+      "from": 7,
+      "to": 12,
+      "cost": 5,
+      "energy": 4,
+      "requires": "red"
+    },
+    {
+      "from": 12,
+      "to": 16,
+      "cost": 6,
+      "energy": 5,
+      "requires": "yellow"
+    },
+    {
+      "from": 16,
+      "to": 19,
+      "cost": 4,
+      "energy": 4,
+      "requires": "yellow"
+    },
+    {
+      "from": 5,
+      "to": 8,
+      "cost": 7,
+      "energy": 5,
+      "requires": "red"
+    },
+    {
+      "from": 8,
+      "to": 13,
+      "cost": 5,
+      "energy": 4,
+      "requires": "blue"
+    }
+  ]
+}
