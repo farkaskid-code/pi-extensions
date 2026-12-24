@@ -50,11 +50,11 @@ Run: `bench/ladder/results-hard-3seed-glimmer-low/`
 |---|---:|---:|---:|---:|---:|---:|
 | hard-json5-parser | 3/3 | 29,166 | 4,241 | 1,290 | 6.3 | 91.6s |
 | reasoning-assignment-2 | 3/3 | 16,076 | 383 | 27 | 4.0 | 14.7s |
-| hard-interpreter-2 | 2/3 | 48,386 | 6,742 | 1,374 | 8.0 | 143.5s |
+| hard-interpreter-2 | 2/3 | 54,253 | 6,786 | 1,304 | 8.7 | 145.9s |
 | reasoning-route-plan-3 | 3/3 | 15,671 | 729 | 83 | 3.3 | 21.8s |
 | hard-ts-types-3 | 2/3 | 39,892 | 3,093 | 1,524 | 8.7 | 73.1s |
 | reasoning-ceiling-3 | 2/3 | 19,876 | 1,906 | 643 | 6.3 | 49.6s |
-| **Total** | **15/18 (83.3%)** | **169,067** | **17,093** | **4,942** | **36.7** | **394.4s** |
+| **Total** | **15/18 (83.3%)** | **174,934** | **17,138** | **4,871** | **37.3** | **396.8s** |
 
 Failures:
 - `hard-interpreter-2` s2: `syntax error: unexpected character ','` — tokenizer omitted `,` for function parameters/arguments.
