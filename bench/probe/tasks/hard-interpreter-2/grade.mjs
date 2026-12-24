@@ -31,10 +31,10 @@ test("for, break, continue", () => {
 });
 
 test("functions, recursion, scoping", () => {
-  assert.deepEqual(run("fn add(a, b) { return a + b; } print add(2, 3);"), [5]);
-  assert.deepEqual(run("fn fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); } print fact(5);"), [120]);
-  assert.deepEqual(run("let x = 10; fn f(a) { let x = a; return x; } print f(3); print x;"), [3, 10]);
-  assert.deepEqual(run("fn f() { return; } print f();"), [0]);
+  assert.deepEqual(run("fn add(a, b) { return a + b; }; print add(2, 3);"), [5]);
+  assert.deepEqual(run("fn fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }; print fact(5);"), [120]);
+  assert.deepEqual(run("let x = 10; fn f(a) { let x = a; return x; }; print f(3); print x;"), [3, 10]);
+  assert.deepEqual(run("fn f() { return; }; print f();"), [0]);
   assert.deepEqual(run("print g(); fn g() { return 7; }"), [7]);
 });
 
@@ -51,8 +51,8 @@ test("errors", () => {
   assert.throws(() => run("break;"), Error);
   assert.throws(() => run("continue;"), Error);
   assert.throws(() => run("print nope(1);"), Error);
-  assert.throws(() => run("fn f(a) { return a; } print f();"), Error);
-  assert.throws(() => run("fn f(a) { return a; } print f(1, 2);"), Error);
+  assert.throws(() => run("fn f(a) { return a; }; print f();"), Error);
+  assert.throws(() => run("fn f(a) { return a; }; print f(1, 2);"), Error);
 });
 `);
 const h = spawnSync("node", ["--test", ".hidden.test.mjs"], { encoding: "utf8", timeout: 30000, killSignal: "SIGKILL" });
