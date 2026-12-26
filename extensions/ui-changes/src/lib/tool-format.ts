@@ -21,6 +21,8 @@ export function formatTool(event: ToolExecutionStartEvent): string {
 	let detail = "";
 	if ((name === "bash" || name === "powershell") && command) detail = command;
 	else if (name === "delegate" && task) detail = firstLine(task);
+	else if ((name === "collect" || name === "reply" || name === "stop") && typeof args.runId === "string" && args.runId) detail = args.runId;
+	else if ((name === "ask" || name === "ask_user") && typeof args.question === "string" && args.question) detail = firstLine(args.question);
 	else if (name === "lsp" && action) detail = path ? `${action} ${basename(path)}` : action;
 	else if (path) detail = basename(path);
 	else if (pattern) detail = pattern;
@@ -226,16 +228,98 @@ export function formatDelegateBrief(
 	return lines;
 }
 
-/** Drop the machine header (`[delegate: …]`, `Touched files: …`) and leading blanks. */
+/** Drop the machine header (`[delegate: …]` / `[run: …]`, `Touched files: …`) and leading blanks. */
 export function stripDelegateMeta(text: string): string[] {
 	const lines = text.split("\n");
 	let start = 0;
-	if (/^\s*\[delegate:/.test(lines[0] ?? "")) {
+	if (/^\s*\[(?:delegate:|run:)/.test(lines[0] ?? "")) {
 		start = 1;
 		if (/^\s*Touched files:/.test(lines[1] ?? "")) start = 2;
 	}
 	while (start < lines.length && lines[start].trim() === "") start++;
 	return lines.slice(start);
+}
+
+/** Touched files announced by a run/delegate result (`Touched files: a.ts, b.ts`), if present. */
+export function touchedFilesFromText(text: string): string[] {
+	for (const line of text.split("\n")) {
+		const match = /^\s*Touched files:\s*(.+)$/.exec(line);
+		if (match) return match[1].split(",").map((file) => file.trim()).filter(Boolean);
+	}
+	return [];
+}
+
+/** Drop a leading `[run … · status=…]` header (question events) so the preview shows the question itself. */
+export function stripRunHeader(lines: string[]): string[] {
+	if (lines.length > 0 && /^\s*\[run\s/.test(lines[0] ?? "")) return lines.slice(1);
+	return lines;
+}
+
+/** Status/runId details attached by the orchestrator tools (`delegate`, `collect`, `reply`, `list`, `stop`, `ask`, `ask_user`). */
+export interface RunDetails {
+	runId?: string;
+	status?: string;
+	active?: number;
+	count?: number;
+}
+
+export function parseRunDetails(details: unknown): RunDetails | undefined {
+	if (!details || typeof details !== "object") return undefined;
+	const record = details as Record<string, unknown>;
+	const runId = typeof record.runId === "string" && record.runId ? record.runId : undefined;
+	const status = typeof record.status === "string" && record.status ? record.status : undefined;
+	const active = typeof record.active === "number" && Number.isFinite(record.active) ? record.active : undefined;
+	const count = typeof record.count === "number" && Number.isFinite(record.count) ? record.count : undefined;
+	if (runId === undefined && status === undefined && active === undefined && count === undefined) return undefined;
+	return { runId, status, active, count };
+}
+
+/** One-line header for an orchestrator tool call: tool name plus its identifying arg. */
+export function formatRunHeader(toolName: string, args: ToolArgs | undefined): string {
+	if (!args || typeof args !== "object") return toolName;
+	switch (toolName) {
+		case "collect":
+		case "reply":
+		case "stop": {
+			const runId = argString(args, "runId");
+			return `${toolName} ${runId || "…"}`;
+		}
+		case "ask":
+		case "ask_user": {
+			const question = firstLine(argString(args, "question"));
+			return question ? `${toolName} ${truncatePlain(question, 80)}` : `${toolName} …`;
+		}
+		case "list":
+			return "list";
+		default:
+			return toolName;
+	}
+}
+
+export interface RunStatus {
+	label: string;
+	kind: "error" | "warning" | "dim" | "success";
+}
+
+/** Status label for an orchestrator tool result, with the color kind the renderer applies. */
+export function runStatus(toolName: string, details: RunDetails | undefined, durationMs: number | undefined, isPartial: boolean): RunStatus {
+	const elapsed = formatToolTime(durationMs);
+	if (isPartial) return { label: elapsed || "…", kind: "dim" };
+	if (toolName === "list" && details?.count !== undefined) {
+		return { label: `${details.count} run${details.count === 1 ? "" : "s"}`, kind: "dim" };
+	}
+	const status = details?.status;
+	if (status === "error" || status === "timeout" || status === "failed") {
+		return { label: status + (elapsed ? ` ${elapsed}` : ""), kind: "error" };
+	}
+	if (status === "question" || status === "needs_answer" || status === "waiting_for_answer") {
+		return { label: status + (elapsed ? ` ${elapsed}` : ""), kind: "warning" };
+	}
+	if (status === "completed" || status === "answered") {
+		return { label: `✓${elapsed ? ` ${elapsed}` : ""}`, kind: "success" };
+	}
+	if (status) return { label: status + (elapsed ? ` ${elapsed}` : ""), kind: "dim" };
+	return { label: `✓${elapsed ? ` ${elapsed}` : ""}`, kind: "success" };
 }
 
 /** The live activity a streamed progress line carries after its `(model, 12s · 3 tools)` prefix. */

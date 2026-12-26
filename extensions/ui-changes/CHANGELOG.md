@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Compact rendering for orchestrator tools: `collect`/`reply`/`stop` headers show the runId, `ask`/`ask_user` show the question's first line, `list` is bare. Statuses are status-aware instead of generic `✓`: partial shows elapsed only, `question`/`needs_answer` warn, `failed`/`timeout`/`error` are errors, `completed`/`answered` check, and `list` shows the run count. Orchestrator `delegate` results (identified by `runId` details) strip the `[run: …]` meta header and surface touched files from the text; question results drop the `[run … · status=…]` header line.
+
 ## 0.3.0 - 2026-12-26
 
 - Status row shows the active calibration profile inline after the model name

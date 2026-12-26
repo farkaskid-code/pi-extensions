@@ -9,6 +9,11 @@ import {
 	firstLine,
 	formatDelegateBrief,
 	formatDelegateProgress,
+	formatRunHeader,
+	parseRunDetails,
+	runStatus,
+	stripRunHeader,
+	touchedFilesFromText,
 	formatReadRange,
 	formatTool,
 	formatToolTime,
@@ -160,6 +165,8 @@ describe("formatTool", () => {
 			formatTool(ev("lsp", { action: "outline", path: "extensions/guard/src/lib/loop.ts" })),
 		).toBe("lsp outline loop.ts");
 		expect(formatTool(ev("lsp", { action: "hover" }))).toBe("lsp hover");
+		expect(formatTool(ev("collect", { runId: "s1" }))).toBe("collect s1");
+		expect(formatTool(ev("ask", { question: "Which database?" }))).toBe("ask Which database?");
 	});
 });
 
@@ -250,6 +257,55 @@ describe("stripDelegateMeta", () => {
 
 	it("keeps lines when there is no meta header", () => {
 		expect(stripDelegateMeta("plain\nlines")).toEqual(["plain", "lines"]);
+	});
+});
+
+describe("formatRunHeader", () => {
+	it("shows runId for collect/reply/stop and the question for ask/ask_user", () => {
+		expect(formatRunHeader("collect", { runId: "s1" })).toBe("collect s1");
+		expect(formatRunHeader("collect", {})).toBe("collect …");
+		expect(formatRunHeader("reply", { runId: "s2" })).toBe("reply s2");
+		expect(formatRunHeader("stop", { runId: "s3" })).toBe("stop s3");
+		expect(formatRunHeader("ask", { question: "Which database?\ncontext" })).toBe("ask Which database?");
+		expect(formatRunHeader("ask_user", {})).toBe("ask_user …");
+		expect(formatRunHeader("list", {})).toBe("list");
+	});
+});
+
+describe("parseRunDetails and runStatus", () => {
+	it("parses runId/status/count and ignores non-run details", () => {
+		expect(parseRunDetails({ runId: "s1", status: "running" })).toEqual({ runId: "s1", status: "running", active: undefined, count: undefined });
+		expect(parseRunDetails({ count: 3 })).toEqual({ runId: undefined, status: undefined, active: undefined, count: 3 });
+		expect(parseRunDetails({ model: "qwen" })).toBeUndefined();
+		expect(parseRunDetails(null)).toBeUndefined();
+	});
+
+	it("shows count for list and elapsed only while partial", () => {
+		expect(runStatus("list", { count: 2 }, undefined, false)).toEqual({ label: "2 runs", kind: "dim" });
+		expect(runStatus("list", { count: 1 }, undefined, false)).toEqual({ label: "1 run", kind: "dim" });
+		expect(runStatus("collect", { status: "waiting" }, 1500, true)).toEqual({ label: "1.5s", kind: "dim" });
+		expect(runStatus("collect", { status: "waiting" }, undefined, true)).toEqual({ label: "…", kind: "dim" });
+	});
+
+	it("warns on question/needs_answer and errors on failed, checks on completed", () => {
+		expect(runStatus("collect", { status: "question" }, 1500, false)).toEqual({ label: "question 1.5s", kind: "warning" });
+		expect(runStatus("reply", { status: "needs_answer" }, undefined, false)).toEqual({ label: "needs_answer", kind: "warning" });
+		expect(runStatus("delegate", { status: "failed" }, 90000, false)).toEqual({ label: "failed 1m30s", kind: "error" });
+		expect(runStatus("collect", { status: "completed" }, 1500, false)).toEqual({ label: "✓ 1.5s", kind: "success" });
+		expect(runStatus("ask_user", { status: "cancelled" }, undefined, false)).toEqual({ label: "cancelled", kind: "dim" });
+	});
+});
+
+describe("run header stripping", () => {
+	it("drops the [run …] header and reads touched files from text", () => {
+		expect(stripRunHeader(["[run s1 \"t\" · status=question]", "Which database?"])).toEqual(["Which database?"]);
+		expect(stripRunHeader(["plain", "lines"])).toEqual(["plain", "lines"]);
+		expect(touchedFilesFromText("[run: run=s1]\nTouched files: a.ts, b.ts\n\nBody")).toEqual(["a.ts", "b.ts"]);
+		expect(touchedFilesFromText("no files here")).toEqual([]);
+	});
+
+	it("strips [run:] meta headers like [delegate:]", () => {
+		expect(stripDelegateMeta("[run: run=s1 · status=completed]\nTouched files: a.ts\n\nSummary")).toEqual(["Summary"]);
 	});
 });
 

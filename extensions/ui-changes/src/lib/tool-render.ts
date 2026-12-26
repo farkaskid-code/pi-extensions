@@ -17,15 +17,20 @@ import {
 	firstLine,
 	formatDelegateBrief,
 	formatDelegateProgress,
+	formatRunHeader,
 	formatReadRange,
 	formatToolTime,
 	getText,
 	parseDelegateDetails,
+	parseRunDetails,
 	replaceTabs,
 	shortPath,
 	stripBashStatus,
 	stripDelegateMeta,
+	stripRunHeader,
 	summarizeArgs,
+	touchedFilesFromText,
+	runStatus,
 	totalLines,
 	type ToolArgs,
 	type ToolResult,
@@ -128,6 +133,13 @@ export function buildToolHeader(toolName: string, args: ToolArgs | undefined, th
 				theme.fg("dim", firstLine(argString(args, "task")) || "…")
 			);
 		}
+		case "collect":
+		case "reply":
+		case "stop":
+		case "ask":
+		case "ask_user":
+		case "list":
+			return indent + theme.fg("mdCode", formatRunHeader(toolName, args));
 		case "lsp": {
 			const action = argString(args, "action");
 			const path = shortPath(argString(args, "path"));
@@ -145,6 +157,20 @@ export function buildToolHeader(toolName: string, args: ToolArgs | undefined, th
 	}
 }
 
+const ORCHESTRATOR_TOOL_NAMES = new Set(["collect", "reply", "list", "stop", "ask", "ask_user"]);
+
+function runStatusText(toolName: string, result: ToolResult, options: ToolRenderResultOptions, theme: Theme, context: CompactToolContext): string | undefined {
+	const run = parseRunDetails(result.details);
+	if (!run) return undefined;
+	const status = runStatus(toolName, run, context.durationMs, options.isPartial);
+	switch (status.kind) {
+		case "error": return theme.fg("error", status.label);
+		case "warning": return theme.fg("warning", status.label);
+		case "dim": return theme.fg("dim", status.label);
+		case "success": return theme.fg("success", status.label);
+	}
+}
+
 export function buildToolStatus(
 	toolName: string,
 	result: ToolResult,
@@ -153,6 +179,15 @@ export function buildToolStatus(
 	context: CompactToolContext,
 	text = getText(result),
 ): string {
+	// Orchestrator `delegate` carries {runId, status}, unlike the delegate extension's stats;
+	// render it with the orchestrator status mapping, not the delegate one.
+	if (toolName === "delegate" && parseRunDetails(result.details)?.runId !== undefined) {
+		return runStatusText(toolName, result, options, theme, context) ?? theme.fg("dim", "…");
+	}
+	if (ORCHESTRATOR_TOOL_NAMES.has(toolName)) {
+		const orchestrator = runStatusText(toolName, result, options, theme, context);
+		if (orchestrator) return orchestrator;
+	}
 	if (toolName === "delegate") {
 		const details = parseDelegateDetails(result.details);
 		const tools =
@@ -363,9 +398,9 @@ export function buildToolOutput(
 		}
 		case "delegate": {
 			const details = parseDelegateDetails(result.details);
-			const touched = details?.touchedFiles.length
-				? ["touched: " + details.touchedFiles.join(", ")]
-				: [];
+			// Orchestrator delegate results carry touched files only in the text, not in details.
+			const touchedFiles = details?.touchedFiles.length ? details.touchedFiles : touchedFilesFromText(text);
+			const touched = touchedFiles.length ? ["touched: " + touchedFiles.join(", ")] : [];
 
 			if (!options.expanded) {
 				if (options.isPartial) {
@@ -414,8 +449,9 @@ export function buildToolOutput(
 			return new CompactOutput(theme, expandedLines, indent, 0, true);
 		}
 		default: {
+			const lines = ORCHESTRATOR_TOOL_NAMES.has(toolName) ? stripRunHeader(rawLines) : rawLines;
 			return output(
-				previewLines(theme, rawLines, options.expanded, expandHint, "start", (line) =>
+				previewLines(theme, lines, options.expanded, expandHint, "start", (line) =>
 					styleOutput(line),
 				),
 			);
