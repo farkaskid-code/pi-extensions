@@ -1,0 +1,14 @@
+export type DeepMutable<T> = T;
+export type Tuple<A, B> = [A, B];
+export type UnionToIntersection<U> = U;
+export type Split<S extends string, Sep extends string> = [S];
+export type Join<T extends readonly string[], Sep extends string> = "";
+export type Replace<S extends string, From extends string, To extends string> = S;
+export type Trim<S extends string> = S;
+export type Length<T extends readonly unknown[]> = 0;
+export type Push<T extends readonly unknown[], V> = T;
+export type Pop<T extends readonly unknown[]> = T;
+export type Reverse<T extends readonly unknown[]> = T;
+export type Flatten<T extends readonly unknown[]> = T;
+export type Path<T> = never;
+export type Get<T, P extends string> = never;
