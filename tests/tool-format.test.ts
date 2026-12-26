@@ -299,6 +299,7 @@ describe("parseRunDetails and runStatus", () => {
 describe("run header stripping", () => {
 	it("drops the [run …] header and reads touched files from text", () => {
 		expect(stripRunHeader(["[run s1 \"t\" · status=question]", "Which database?"])).toEqual(["Which database?"]);
+		expect(stripRunHeader(["[run: run=s1 · status=completed]", "Touched files: a.ts"])).toEqual(["Touched files: a.ts"]);
 		expect(stripRunHeader(["plain", "lines"])).toEqual(["plain", "lines"]);
 		expect(touchedFilesFromText("[run: run=s1]\nTouched files: a.ts, b.ts\n\nBody")).toEqual(["a.ts", "b.ts"]);
 		expect(touchedFilesFromText("no files here")).toEqual([]);

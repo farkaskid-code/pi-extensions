@@ -249,9 +249,9 @@ export function touchedFilesFromText(text: string): string[] {
 	return [];
 }
 
-/** Drop a leading `[run … · status=…]` header (question events) so the preview shows the question itself. */
+/** Drop a leading `[run … · status=…]` / `[run: …]` header so the preview shows the question/result itself. */
 export function stripRunHeader(lines: string[]): string[] {
-	if (lines.length > 0 && /^\s*\[run\s/.test(lines[0] ?? "")) return lines.slice(1);
+	if (lines.length > 0 && /^\s*\[run[\s:]/.test(lines[0] ?? "")) return lines.slice(1);
 	return lines;
 }
 
