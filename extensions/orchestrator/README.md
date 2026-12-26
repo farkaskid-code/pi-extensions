@@ -1,13 +1,13 @@
 # Orchestrator
 
-Work orchestrator mode: the user-facing agent plans, delegates, and talks to the user; headless subagents do the work in isolated contexts.
+Work orchestrator mode: the user-facing agent plans, delegates, and talks to the user; headless runs do the work in isolated contexts.
 
 ## Usage
 
 ```text
 /orchestrator on          # enable orchestrator mode for this session
 /orchestrator off         # restore previous tools
-/orchestrator status      # show config and active subagents
+/orchestrator status      # show config and active runs
 /orchestrator serial on   # single-flight mode for local inference
 /orchestrator serial off
 ```
@@ -16,13 +16,13 @@ Or start enabled with `--orchestrator` / `--orchestrator-serial`.
 
 ## How it works
 
-- Top-level active tools are only `spawn_subagent`, `wait_subagent`, `answer_subagent`, `list_subagents`, `cancel_subagent`, and `ask_user`. Direct work tools are blocked.
-- Subagents are headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator>` processes with their own context window. They get normal work tools plus `ask_parent`; they cannot spawn further subagents.
-- Questions bubble up: child `ask_parent` → parent `wait_subagent`/`answer_subagent` → top-level `ask_user` if nobody can answer.
-- Serial mode forces one active child per agent and makes `spawn_subagent`/`answer_subagent` block until the child yields (question or completion). Use it for a single-slot local inference server.
-- Parallel mode returns immediately from `spawn_subagent`; the parent waits with `wait_subagent`. Keep `maxConcurrency` at or below the number of server slots.
-- Children use the model's full context window and Pi's normal compaction. There is no per-child context-token budgeting.
-- Completed child results are retained and can be re-fetched with `wait_subagent({ childId })`.
+- Top-level active tools are only `delegate`, `collect`, `reply`, `list`, `stop`, and `ask_user`. Direct work tools are blocked.
+- Runs are headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator>` processes with their own context window. They get normal work tools plus `ask`; they cannot delegate further runs.
+- Questions bubble up: run `ask` → parent `collect`/`reply` → top-level `ask_user` if nobody can answer.
+- Serial mode forces one active run at a time and makes `delegate`/`reply` block until the run yields (question or completion). Use it for a single-slot local inference server.
+- Parallel mode returns immediately from `delegate`; the parent collects with `collect`. Keep `maxConcurrency` at or below the number of server slots.
+- Runs use the model's full context window and Pi's normal compaction. There is no per-run context-token budgeting.
+- Completed run results are retained and can be re-fetched with `collect({ runId })`.
 - Set `debugDir` / `PI_ORCHESTRATOR_DEBUG_DIR` to capture per-child meta, raw JSONL/stderr, and lifecycle events.
 
 ## Config
@@ -34,7 +34,7 @@ Or start enabled with `--orchestrator` / `--orchestrator-serial`.
   "model": "inherit",
   "thinking": "inherit",
   "maxConcurrency": 2,
-  "maxChildren": 8,
+  "maxRuns": 8,
   "timeoutMs": 900000,
   "serial": false,
   "defaultEnabled": false

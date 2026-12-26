@@ -26,7 +26,7 @@ import {
   type QuestionPayload,
   type QuestionServer,
 } from "./ipc.ts";
-import { buildChildPrompt, formatChildResult } from "./prompt.ts";
+import { buildChildPrompt, formatRunResult } from "./prompt.ts";
 import type {
   ChildEvent,
   ChildQuestion,
@@ -329,7 +329,7 @@ export class ChildAgent {
 
   async dispose(): Promise<void> {
     if (!this.finished) {
-      await this.cancel("Parent disposed subagent");
+      await this.cancel("Parent stopped run");
     }
     await this.server?.close().catch(() => {});
   }
@@ -514,7 +514,7 @@ export class ChildAgent {
 
     const snap = this.stream.snapshot();
     const elapsedMs = this.getElapsedMs();
-    const text = formatChildResult({
+    const text = formatRunResult({
       childId: this.options.childId,
       title: this.options.title,
       model: this.options.model,
@@ -528,7 +528,7 @@ export class ChildAgent {
     const error =
       snap.errorMessage ??
       (status === "failed"
-        ? this.stderr.trim() || `Subagent exited with code ${exitCode ?? "null"}`
+        ? this.stderr.trim() || `Run exited with code ${exitCode ?? "null"}`
         : undefined);
 
     const result: ChildResult = {

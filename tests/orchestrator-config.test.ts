@@ -16,6 +16,7 @@ import {
   ENV_DEBUG_DIR,
   ENV_MAX_CHILDREN,
   ENV_MAX_CONCURRENCY,
+  ENV_MAX_RUNS,
   ENV_MODEL,
   ENV_SERIAL,
   ENV_THINKING,
@@ -72,6 +73,17 @@ describe("normalizeConfigPatch", () => {
       maxConcurrency: MAX_ALLOWED_CONCURRENCY,
       timeoutMs: MAX_TIMEOUT_MS,
     });
+  });
+
+  it("accepts maxRuns and the legacy maxChildren alias", () => {
+    expect(normalizeConfigPatch({ maxRuns: 3 })).toEqual({ maxChildren: 3 });
+    expect(normalizeConfigPatch({ maxRuns: 3, maxChildren: 5 })).toEqual({
+      maxChildren: 3,
+    });
+    expect(envConfigPatch({ [ENV_MAX_RUNS]: "6" })).toEqual({ maxChildren: 6 });
+    expect(
+      envConfigPatch({ [ENV_MAX_RUNS]: "6", [ENV_MAX_CHILDREN]: "2" }),
+    ).toEqual({ maxChildren: 6 });
   });
 });
 

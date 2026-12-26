@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   DOCS_DISABLED_PLACEHOLDER,
-  buildAnswerSubagentGuidelines,
+  buildDelegateGuidelines,
   buildChildPrompt,
   buildOrchestratorSystemPromptSection,
-  buildSpawnSubagentGuidelines,
+  buildReplyGuidelines,
   buildWorkerSystemPromptSection,
-  formatChildResult,
   formatManagerEvent,
-  formatSubagentList,
+  formatRunList,
+  formatRunResult,
 } from "../extensions/orchestrator/src/lib/prompt.ts";
 import type { WorkerSnapshot } from "../extensions/orchestrator/src/lib/events.ts";
 
@@ -33,44 +33,44 @@ describe("system prompt sections", () => {
     expect(parallel).toContain("do not read files");
     expect(parallel).toContain("only agent that talks to the user");
     expect(parallel).toContain("ask_user");
-    expect(parallel).toContain("You may run multiple subagents concurrently");
+    expect(parallel).toContain("You may delegate multiple runs concurrently");
     expect(parallel).toContain("Keep dependent work sequential; run independent work in parallel when allowed");
     expect(parallel).toContain("Use recon when the repo or scope is unknown");
-    expect(parallel).toContain("Use one child for small/self-contained tasks");
+    expect(parallel).toContain("Use one run for small/self-contained tasks");
     expect(parallel).toContain("no UI is available");
     expect(parallel).toContain("prefer an independent verification pass");
 
     const serial = buildOrchestratorSystemPromptSection({ serial: true });
     expect(serial).toContain("Serial mode is enabled");
-    expect(serial).toContain("at most one subagent active");
-    expect(serial).toContain("spawn_subagent and answer_subagent block");
-    expect(serial).toContain("limits concurrency, not the total number of subagents");
+    expect(serial).toContain("at most one run active");
+    expect(serial).toContain("delegate and reply block");
+    expect(serial).toContain("limits concurrency, not the total number of runs");
     expect(serial).not.toContain("run independent work in parallel when allowed");
 
     const serialLimited = buildOrchestratorSystemPromptSection({
       serial: true,
       maxConcurrency: 2,
     });
-    expect(serialLimited).toContain("at most 1 active subagent at once");
-    expect(serialLimited).not.toContain("at most 2 active subagents");
+    expect(serialLimited).toContain("at most 1 active run at once");
+    expect(serialLimited).not.toContain("at most 2 active runs");
 
     const limited = buildOrchestratorSystemPromptSection({
       serial: false,
       maxConcurrency: 2,
-      maxChildren: 8,
+      maxRuns: 8,
     });
-    expect(limited).toContain("at most 2 active subagents at once");
-    expect(limited).toContain("at most 8 subagents total");
+    expect(limited).toContain("at most 2 active runs at once");
+    expect(limited).toContain("at most 8 runs total");
   });
 
   it("builds spawn and answer guidelines", () => {
-    expect(buildSpawnSubagentGuidelines().join(" ")).toContain(
+    expect(buildDelegateGuidelines().join(" ")).toContain(
       "do not do the work yourself",
     );
-    expect(buildSpawnSubagentGuidelines().join(" ")).toContain(
-      "Workers cannot spawn further subagents",
+    expect(buildDelegateGuidelines().join(" ")).toContain(
+      "Runs cannot delegate further runs",
     );
-    expect(buildAnswerSubagentGuidelines().join(" ")).toContain("ask_user");
+    expect(buildReplyGuidelines().join(" ")).toContain("ask_user");
   });
 
   it("describes the worker contract", () => {
@@ -79,8 +79,8 @@ describe("system prompt sections", () => {
       title: "fix auth",
     });
     expect(worker).toContain("fix auth");
-    expect(worker).toContain("cannot spawn further subagents");
-    expect(worker).toContain("ask_parent");
+    expect(worker).toContain("cannot delegate further runs");
+    expect(worker).toContain("call ask with");
     expect(worker).toContain("## Summary");
 
     const serial = buildWorkerSystemPromptSection({ serial: true });
@@ -105,14 +105,14 @@ describe("buildChildPrompt", () => {
     expect(prompt).toContain("- src/a.ts");
     expect(prompt).not.toContain("-  ");
     expect(prompt).toContain("npm run check");
-    expect(prompt).toContain("ask_parent");
-    expect(prompt).toContain("Do not spawn subagents");
+    expect(prompt).toContain("use ask instead of guessing");
+    expect(prompt).toContain("Do not delegate further runs");
   });
 });
 
 describe("formatting", () => {
-  it("formats child results with metadata, touched files, and truncation", () => {
-    const text = formatChildResult({
+  it("formats run results with metadata, touched files, and truncation", () => {
+    const text = formatRunResult({
       childId: "s1",
       title: "fix tests",
       model: "local/qwen",
@@ -122,16 +122,16 @@ describe("formatting", () => {
       elapsedMs: 1500,
       snap: snapshot({ finalText: "x".repeat(20000) }),
     });
-    expect(text).toContain("child=s1 \"fix tests\"");
+    expect(text).toContain("run=s1 \"fix tests\"");
     expect(text).toContain("model=local/qwen");
     expect(text).toContain("status=completed");
     expect(text).toContain("Touched files: src/a.ts");
     expect(text).toContain("[truncated]");
   });
 
-  it("preserves child reports up to the raised summary limit", () => {
+  it("preserves run reports up to the raised summary limit", () => {
     const report = "x".repeat(12000);
-    const text = formatChildResult({
+    const text = formatRunResult({
       childId: "s1",
       status: "completed",
       elapsedMs: 1000,
@@ -142,14 +142,14 @@ describe("formatting", () => {
   });
 
   it("adds a fallback when a completed child has no final text", () => {
-    const text = formatChildResult({
+    const text = formatRunResult({
       childId: "s3",
       status: "completed",
       exitCode: 0,
       elapsedMs: 1000,
       snap: snapshot({ finalText: "", lastTool: "bash: npm test" }),
     });
-    expect(text).toContain("Subagent completed without a final text summary.");
+    expect(text).toContain("Run completed without a final text summary.");
     expect(text).toContain("Last activity: bash: npm test");
   });
 
@@ -165,17 +165,17 @@ describe("formatting", () => {
         options: ["Postgres", "SQLite"],
       },
     });
-    expect(text).toContain("subagent s2 \"auth\"");
+    expect(text).toContain("run s2 \"auth\"");
     expect(text).toContain("Which database?");
     expect(text).toContain("1. Postgres");
-    expect(text).toContain("answer_subagent");
+    expect(text).toContain("reply({ runId:");
     expect(text).toContain("ask_user");
   });
 
   it("formats spawned, needs_answer, timeout_wait, and idle events", () => {
     expect(
       formatManagerEvent({ type: "spawned", childId: "s1", title: "t" }),
-    ).toContain("Started subagent s1");
+    ).toContain("Started run s1");
     expect(
       formatManagerEvent({
         type: "needs_answer",
@@ -205,13 +205,13 @@ describe("formatting", () => {
         ],
       }),
     ).toContain("Timed out waiting");
-    expect(formatManagerEvent({ type: "idle" })).toBe("No active subagents.");
+    expect(formatManagerEvent({ type: "idle" })).toBe("No active runs.");
   });
 
-  it("formats subagent lists and empty lists", () => {
-    expect(formatSubagentList([])).toBe("No active subagents.");
-    expect(formatSubagentList([], "No subagents.")).toBe("No subagents.");
-    const text = formatSubagentList([
+  it("formats run lists and empty lists", () => {
+    expect(formatRunList([])).toBe("No active runs.");
+    expect(formatRunList([], "No runs.")).toBe("No runs.");
+    const text = formatRunList([
       {
         childId: "s1",
         title: "work",

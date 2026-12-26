@@ -280,15 +280,15 @@ function killTree(child, signal = "SIGTERM") {
 }
 
 function summarizeToolArgs(name, args = {}) {
-  if (name === "spawn_subagent") {
+  if (name === "delegate") {
     const title = args.title ? ` "${args.title}"` : "";
     const task = String(args.task ?? "").replace(/\s+/g, " ").slice(0, 80);
     return `${title} ${task}`.trim();
   }
-  if (name === "wait_subagent") return args.childId ? `child=${args.childId}` : "any child";
-  if (name === "answer_subagent") return `child=${args.childId}`;
-  if (name === "cancel_subagent") return `child=${args.childId}`;
-  if (name === "list_subagents") return "";
+  if (name === "collect") return args.runId ? `run=${args.runId}` : "any run";
+  if (name === "reply") return `run=${args.runId}`;
+  if (name === "stop") return `run=${args.runId}`;
+  if (name === "list") return "";
   if (name === "ask_user") return String(args.question ?? "").slice(0, 80);
   if (name === "read" || name === "write" || name === "edit") return String(args.path ?? "");
   if (name === "bash") return String(args.command ?? "").replace(/\s+/g, " ").slice(0, 80);
@@ -547,7 +547,7 @@ function parseJsonlMetrics(text) {
     }
     if (ev.type === "tool_execution_start") {
       metrics.toolCalls++;
-      if (ev.toolName === "spawn_subagent") metrics.spawnCalls++;
+      if (ev.toolName === "delegate") metrics.spawnCalls++;
     } else if (ev.type === "compaction_end") {
       metrics.compactions++;
     } else if (ev.type === "error") {

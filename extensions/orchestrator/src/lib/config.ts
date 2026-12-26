@@ -13,6 +13,7 @@ import {
   ENV_DEBUG_DIR,
   ENV_MAX_CHILDREN,
   ENV_MAX_CONCURRENCY,
+  ENV_MAX_RUNS,
   ENV_MODEL,
   ENV_SERIAL,
   ENV_THINKING,
@@ -50,7 +51,7 @@ export interface OrchestratorConfigPatch {
 export interface OrchestratorConfig {
   /** `"provider/id"` or `"inherit"` (reuse the parent's active model). */
   model: string;
-  /** Thinking level for subagents, or `"inherit"` to reuse the parent's level. */
+  /** Thinking level for runs, or `"inherit"` to reuse the parent's level. */
   thinking: ThinkingSetting;
   maxConcurrency: number;
   maxChildren: number;
@@ -120,7 +121,8 @@ export function normalizeConfigPatch(raw: unknown): OrchestratorConfigPatch {
   const maxConcurrency = clampInt(obj.maxConcurrency, 1, MAX_ALLOWED_CONCURRENCY);
   if (maxConcurrency !== undefined) patch.maxConcurrency = maxConcurrency;
 
-  const maxChildren = clampInt(obj.maxChildren, 1, MAX_ALLOWED_CHILDREN);
+  // `maxRuns` is the current name; `maxChildren` is kept as a legacy alias.
+  const maxChildren = clampInt(obj.maxRuns ?? obj.maxChildren, 1, MAX_ALLOWED_CHILDREN);
   if (maxChildren !== undefined) patch.maxChildren = maxChildren;
 
   const timeoutMs = clampInt(obj.timeoutMs, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
@@ -149,7 +151,11 @@ export function envConfigPatch(env: Record<string, string | undefined>): Orchest
   const maxConcurrency = parseIntEnv(env[ENV_MAX_CONCURRENCY], 1, MAX_ALLOWED_CONCURRENCY);
   if (maxConcurrency !== undefined) patch.maxConcurrency = maxConcurrency;
 
-  const maxChildren = parseIntEnv(env[ENV_MAX_CHILDREN], 1, MAX_ALLOWED_CHILDREN);
+  const maxChildren = parseIntEnv(
+    env[ENV_MAX_RUNS] ?? env[ENV_MAX_CHILDREN],
+    1,
+    MAX_ALLOWED_CHILDREN,
+  );
   if (maxChildren !== undefined) patch.maxChildren = maxChildren;
 
   const timeoutMs = parseIntEnv(env[ENV_TIMEOUT_MS], MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
@@ -182,7 +188,7 @@ export function mergeOrchestratorConfig(
     if (patch.debugDir !== undefined) out.debugDir = patch.debugDir;
   }
 
-  // Serial mode is single-flight: one active child per agent.
+  // Serial mode is single-flight: one active run at a time.
   if (out.serial) out.maxConcurrency = 1;
 
   return out;
@@ -194,7 +200,7 @@ export function parseSerialEnv(env: Record<string, string | undefined>): boolean
 }
 
 /**
- * Resolve the concrete `--model` spec passed to a child `pi` CLI.
+ * Resolve the concrete `--model` spec passed to a run `pi` CLI.
  * `"inherit"` resolves to the parent's active model (`provider/id`), or
  * `undefined` if no active model is available.
  */
@@ -212,7 +218,7 @@ export function resolveModel(
   return trimmed;
 }
 
-/** Resolve the model for a child, honoring an explicit per-spawn override. */
+/** Resolve the model for a run, honoring an explicit per-delegate override. */
 export function resolveModelForChild(
   config: OrchestratorConfig,
   override: string | undefined,
@@ -222,7 +228,7 @@ export function resolveModelForChild(
   return resolveModel(configured, activeModel);
 }
 
-/** Resolve the thinking level for a child, honoring an explicit override. */
+/** Resolve the thinking level for a run, honoring an explicit override. */
 export function resolveThinkingForChild(
   config: OrchestratorConfig,
   override: ThinkingLevel | undefined,

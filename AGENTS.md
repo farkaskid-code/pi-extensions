@@ -46,12 +46,12 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at eigh
 ### orchestrator
 - Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `child.ts`, `manager.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
 - Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it replaces active tools with orchestration tools and blocks direct work tools via `tool_call`.
-- Subagents are flat, headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Child role/IPC config is passed via `PI_ORCHESTRATOR_*` env vars; workers cannot spawn further subagents.
-- Question bubbling uses a per-child authenticated localhost TCP JSONL channel (`ask_parent` in child, `wait_subagent`/`answer_subagent` in parent). Only the top-level agent has `ask_user`.
-- Serial mode (`serial: true`, `/orchestrator serial on|off`, `--orchestrator-serial`) forces one active child and blocking spawn/answer yield semantics for single-slot local inference. Parallel mode uses `maxConcurrency`; keep it at or below the number of server slots.
+- Runs are flat, headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Run role/IPC config is passed via `PI_ORCHESTRATOR_*` env vars; runs cannot delegate further runs.
+- Question bubbling uses a per-run authenticated localhost TCP JSONL channel (`ask` in run, `collect`/`reply` in parent). Only the top-level agent has `ask_user`.
+- Serial mode (`serial: true`, `/orchestrator serial on|off`, `--orchestrator-serial`) forces one active run and blocking `delegate`/`reply` yield semantics for single-slot local inference. Parallel mode uses `maxConcurrency`; keep it at or below the number of server slots.
 - Children use the model's full context window and Pi's normal compaction. There is no per-child context-token budgeting or agent-dir override.
 - IPC servers cap line buffers, auth timeouts, and connection counts. Cancel/timeout/shutdown kills the child process group.
-- Completed child results are retained for re-fetch via `wait_subagent({ childId })`; spawn operations are serialized to avoid limit races. Tool failures set `isError: true`; blocking waits honor abort signals; progress callbacks are scoped to active serial waits.
+- Completed run results are retained for re-fetch via `collect({ runId })`; delegate operations are serialized to avoid limit races. Tool failures set `isError: true`; blocking waits honor abort signals; progress callbacks are scoped to active serial waits.
 - `debugDir` / `PI_ORCHESTRATOR_DEBUG_DIR` writes per-child meta, raw JSONL/stderr, and lifecycle events.
 - Child processes disable Pi's `docs` system-prompt section via `before_agent_start` and load only the orchestrator extension.
 

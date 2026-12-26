@@ -1,8 +1,8 @@
 {
   "name": "pi-orchestrator",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "private": true,
-  "description": "Work orchestrator mode: user-facing orchestrator delegates work to headless Pi subagents with question bubbling.",
+  "description": "Work orchestrator mode: user-facing orchestrator delegates work to headless Pi runs with question bubbling."
   "keywords": [
     "pi-package"
   ],

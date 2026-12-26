@@ -157,19 +157,19 @@ export class SubagentManager {
     if (serial) {
       if (active.length > 0) {
         throw new Error(
-          `Serial mode: active subagent ${active[0].childId}; answer or cancel it before spawning another.`,
+          `Serial mode: active run ${active[0].childId}; reply or stop it before delegating another.`,
         );
       }
     } else if (active.length >= maxConcurrency) {
       const activeIds = active.map((child) => child.childId).join(", ");
       throw new Error(
-        `Concurrency limit reached (${maxConcurrency} active: ${activeIds}). Wait for one to finish before spawning another.`,
+        `Concurrency limit reached (${maxConcurrency} active: ${activeIds}). Collect one before delegating another.`,
       );
     }
 
     if (this.spawnedCount >= config.maxChildren) {
       throw new Error(
-        `Subagent limit reached (${config.maxChildren} children spawned by this agent).`,
+        `Run limit reached (${config.maxChildren} runs delegated).`,
       );
     }
 
@@ -284,16 +284,16 @@ export class SubagentManager {
     if (!child) {
       const summary = this.allSummaries.get(childId);
       if (summary) {
-        throw new Error(`Subagent ${childId} is not active (status: ${summary.status}).`);
+        throw new Error(`Run ${childId} is not active (status: ${summary.status}).`);
       }
-      throw new Error(`Unknown subagent: ${childId}`);
+      throw new Error(`Unknown run: ${childId}`);
     }
     const pending = child.getPendingQuestions();
     if (pending.length === 0) {
-      throw new Error(`Subagent ${childId} has no pending question.`);
+      throw new Error(`Run ${childId} has no pending question.`);
     }
     const ok = child.answer(pending[0].id, answer);
-    if (!ok) throw new Error(`Failed to deliver answer to subagent ${childId}.`);
+    if (!ok) throw new Error(`Failed to deliver reply to run ${childId}.`);
     if (opts.wait) {
       const event = await this.waitForEvent({ childId, signal: opts.signal });
       return { childId, event };
@@ -309,7 +309,7 @@ export class SubagentManager {
     if (childId && !this.children.has(childId)) {
       const cached = this.results.get(childId);
       if (cached) return this.terminalEvent(cached);
-      throw new Error(`Unknown subagent: ${childId}`);
+      throw new Error(`Unknown run: ${childId}`);
     }
 
     const waitTimeoutMs =
@@ -328,7 +328,7 @@ export class SubagentManager {
         if (!child) {
           const cached = this.results.get(childId);
           if (cached) return this.terminalEvent(cached);
-          throw new Error(`Unknown subagent: ${childId}`);
+          throw new Error(`Unknown run: ${childId}`);
         }
         if (child.getStatus() === "waiting_for_answer") {
           return { type: "needs_answer", children: [child.getSummary()] };
@@ -369,13 +369,13 @@ export class SubagentManager {
     if (!child) {
       const summary = this.allSummaries.get(childId);
       if (summary) {
-        throw new Error(`Subagent ${childId} is not active (status: ${summary.status}).`);
+        throw new Error(`Run ${childId} is not active (status: ${summary.status}).`);
       }
-      throw new Error(`Unknown subagent: ${childId}`);
+      throw new Error(`Unknown run: ${childId}`);
     }
     const status = child.getStatus();
     if (status !== "running" && status !== "waiting_for_answer") {
-      throw new Error(`Subagent ${childId} is not active (status: ${status}).`);
+      throw new Error(`Run ${childId} is not active (status: ${status}).`);
     }
     const result = await child.cancel(reason?.trim() || "Cancelled by parent");
     this.results.set(childId, result);

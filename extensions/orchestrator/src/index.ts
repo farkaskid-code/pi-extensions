@@ -1,21 +1,21 @@
 /**
- * orchestrator extension — work orchestrator mode with headless subagents
+ * orchestrator extension — work orchestrator mode with headless runs
  *
  * Top-level mode:
  * - `/orchestrator on|off|status` and `--orchestrator` toggle a user-facing
  *   orchestrator that never does work directly. Its active tools are only
  *   delegation/communication tools; work tools are blocked by a `tool_call`
  *   guard.
- * - Subagents are headless `pi --mode json` processes with isolated contexts
- *   and a parent/child question-bubbling IPC channel.
+ * - Runs are headless `pi --mode json` processes with isolated contexts
+ *   and a parent/run question-bubbling IPC channel.
  *
- * Child mode:
- * - Detected from `PI_ORCHESTRATOR_ROLE=worker` at load time. Children register
- *   `ask_parent` plus normal work tools.
+ * Run mode:
+ * - Detected from `PI_ORCHESTRATOR_ROLE=worker` at load time. Runs register
+ *   `ask` plus normal work tools.
  *
  * Serial mode:
  * - `serial: true` / `/orchestrator serial on|off` / `--orchestrator-serial`
- *   forces one active child per agent and blocking spawn/answer yield
+ *   forces one active run at a time and blocking delegate/reply yield
  *   semantics for single-slot local inference.
  *
  * Module layout: this file is wiring only. Pure logic lives in `src/lib/`.
@@ -44,15 +44,15 @@ import {
 import { SubagentManager } from "./lib/manager.ts";
 import {
   DOCS_DISABLED_PLACEHOLDER,
-  buildAnswerSubagentGuidelines,
+  buildDelegateGuidelines,
   buildOrchestratorSystemPromptSection,
-  buildSpawnSubagentGuidelines,
+  buildReplyGuidelines,
   buildWorkerSystemPromptSection,
   clipAnswer,
   formatManagerEvent,
   formatProgressLine,
   formatQuestionForUser,
-  formatSubagentList,
+  formatRunList,
 } from "./lib/prompt.ts";
 
 const EXTENSION_PATH = fileURLToPath(import.meta.url);
@@ -65,11 +65,11 @@ interface PersistedMode {
 }
 
 const ORCHESTRATOR_TOOL_NAMES = [
-  "spawn_subagent",
-  "wait_subagent",
-  "answer_subagent",
-  "list_subagents",
-  "cancel_subagent",
+  "delegate",
+  "collect",
+  "reply",
+  "list",
+  "stop",
   "ask_user",
 ];
 
@@ -84,18 +84,18 @@ const WORK_TOOL_NAMES = new Set([
   "ls",
 ]);
 
-const SpawnSubagentParams = Type.Object({
+const DelegateParams = Type.Object({
   task: Type.String({
     description:
-      "Self-contained brief describing what the subagent should do, including constraints and expected behavior.",
+      "Self-contained brief describing what the run should do, including constraints and expected behavior.",
   }),
   title: Type.Optional(
-    Type.String({ description: "Short label for tracking this subagent." }),
+    Type.String({ description: "Short label for tracking this run." }),
   ),
   context: Type.Optional(
     Type.String({
       description:
-        "Relevant context from the parent's conversation or plan. The child starts with a fresh context window.",
+        "Relevant context from the parent's conversation or plan. The run starts with a fresh context window.",
     }),
   ),
   files: Type.Optional(
@@ -106,49 +106,49 @@ const SpawnSubagentParams = Type.Object({
   verify: Type.Optional(
     Type.String({
       description:
-        "Optional shell command the subagent must run before finishing (e.g. 'npm run check && npm run test').",
+        "Optional shell command the run must run before finishing (e.g. 'npm run check && npm run test').",
     }),
   ),
   model: Type.Optional(
     Type.String({
       description:
-        "Optional model override for this child (provider/id or 'inherit').",
+        "Optional model override for this run (provider/id or 'inherit').",
     }),
   ),
   thinking: Type.Optional(
     StringEnum(THINKING_LEVELS, {
-      description: "Optional thinking level override for this child.",
+      description: "Optional thinking level override for this run.",
     }),
   ),
   timeoutMs: Type.Optional(
     Type.Number({
       description:
-        "Optional execution timeout for this child in milliseconds (clamped to the configured bounds).",
+        "Optional execution timeout for this run in milliseconds (clamped to the configured bounds).",
     }),
   ),
 });
 
-const WaitSubagentParams = Type.Object({
-  childId: Type.Optional(
-    Type.String({ description: "Wait for a specific subagent instead of any active subagent." }),
+const CollectParams = Type.Object({
+  runId: Type.Optional(
+    Type.String({ description: "Collect from a specific run instead of any active run." }),
   ),
   timeoutMs: Type.Optional(
     Type.Number({
-      description: "Optional wait timeout in milliseconds. The subagent keeps running if this expires.",
+      description: "Optional wait timeout in milliseconds. The run keeps running if this expires.",
     }),
   ),
 });
 
-const AnswerSubagentParams = Type.Object({
-  childId: Type.String({ description: "The subagent waiting for an answer." }),
-  answer: Type.String({ description: "The answer to send to the subagent." }),
+const ReplyParams = Type.Object({
+  runId: Type.String({ description: "The run waiting for a reply." }),
+  answer: Type.String({ description: "The reply to send to the run." }),
 });
 
-const ListSubagentsParams = Type.Object({});
+const ListParams = Type.Object({});
 
-const CancelSubagentParams = Type.Object({
-  childId: Type.String({ description: "The subagent to cancel." }),
-  reason: Type.Optional(Type.String({ description: "Optional cancellation reason." })),
+const StopParams = Type.Object({
+  runId: Type.String({ description: "The run to stop." }),
+  reason: Type.Optional(Type.String({ description: "Optional reason for stopping." })),
 });
 
 const AskUserParams = Type.Object({
@@ -163,10 +163,10 @@ const AskUserParams = Type.Object({
   ),
 });
 
-const AskParentParams = Type.Object({
-  question: Type.String({ description: "The question to ask the parent agent." }),
+const AskParams = Type.Object({
+  question: Type.String({ description: "The question to ask your parent." }),
   context: Type.Optional(
-    Type.String({ description: "Relevant context for the parent to answer the question." }),
+    Type.String({ description: "Relevant context for your parent to answer the question." }),
   ),
   options: Type.Optional(
     Type.Array(Type.String(), {
@@ -258,7 +258,7 @@ export default function (pi: ExtensionAPI) {
       } satisfies PersistedMode);
     }
     ctx.ui.notify(
-      `orchestrator: enabled${effectiveSerial(cfg) ? " (serial)" : ""}. Work tools are disabled; delegate work to subagents.`,
+      `orchestrator: enabled${effectiveSerial(cfg) ? " (serial)" : ""}. Work tools are disabled; delegate work to runs.`,
       "info",
     );
   }
@@ -287,13 +287,13 @@ export default function (pi: ExtensionAPI) {
 
   function registerOrchestrationTools(defaultActive: boolean): void {
     pi.registerTool({
-      name: "spawn_subagent",
-      label: "Spawn Subagent",
+      name: "delegate",
+      label: "Delegate",
       description:
-        "Start a headless subagent with a self-contained brief. Returns a childId immediately, or in serial mode blocks until the child asks a question or finishes.",
-      promptSnippet: "Spawn a subagent to perform a delegated task",
-      promptGuidelines: buildSpawnSubagentGuidelines(),
-      parameters: SpawnSubagentParams,
+        "Delegate a headless run with a self-contained brief. Returns a runId immediately, or in serial mode blocks until the run asks a question or finishes.",
+      promptSnippet: "Delegate a task to a run",
+      promptGuidelines: buildDelegateGuidelines(),
+      parameters: DelegateParams,
       defaultActive,
       executionMode: "sequential",
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -346,7 +346,7 @@ export default function (pi: ExtensionAPI) {
 
           if (result.event) {
             const details = {
-              childId: result.childId,
+              runId: result.childId,
               status: result.event.type,
             };
             return eventIsError(result.event)
@@ -359,7 +359,7 @@ export default function (pi: ExtensionAPI) {
               childId: result.childId,
               title: params.title,
             }),
-            { childId: result.childId, status: "running" },
+            { runId: result.childId, status: "running" },
           );
         } catch (err) {
           return errorResult((err as Error).message, {
@@ -370,16 +370,16 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
-      name: "wait_subagent",
-      label: "Wait Subagent",
+      name: "collect",
+      label: "Collect",
       description:
-        "Wait for the next event from a subagent: a question, completion, failure, timeout, or needs_answer. Streams active subagent status while waiting.",
-      promptSnippet: "Wait for a subagent question or completion",
+        "Collect the next event from a run: a question, completion, failure, timeout, or needs_answer. Streams active run status while waiting.",
+      promptSnippet: "Collect a run's question or completion",
       promptGuidelines: [
-        "After spawning subagents, call wait_subagent to receive their questions and results.",
-        "If wait_subagent reports needs_answer, call answer_subagent or bubble the question up.",
+        "After delegating runs, call collect to receive their questions and results.",
+        "If collect reports needs_answer, call reply or bubble the question up.",
       ],
-      parameters: WaitSubagentParams,
+      parameters: CollectParams,
       defaultActive,
       executionMode: "sequential",
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -389,7 +389,7 @@ export default function (pi: ExtensionAPI) {
               const list = m.list();
               try {
                 onUpdate({
-                  content: [{ type: "text", text: formatSubagentList(list) }],
+                  content: [{ type: "text", text: formatRunList(list) }],
                   details: { status: "waiting", active: list.length },
                 });
               } catch {
@@ -399,13 +399,13 @@ export default function (pi: ExtensionAPI) {
           : undefined;
         try {
           const event = await m.waitForEvent({
-            childId: params.childId,
+            childId: params.runId,
             timeoutMs: params.timeoutMs,
             signal,
           });
           const details = {
             status: event.type,
-            ...(params.childId ? { childId: params.childId } : {}),
+            ...(params.runId ? { runId: params.runId } : {}),
           };
           return eventIsError(event)
             ? errorResult(formatManagerEvent(event), details)
@@ -419,13 +419,13 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
-      name: "answer_subagent",
-      label: "Answer Subagent",
+      name: "reply",
+      label: "Reply",
       description:
-        "Send an answer to a subagent that is waiting on a question. In serial mode this blocks until the child asks another question or finishes.",
-      promptSnippet: "Answer a subagent's pending question",
-      promptGuidelines: buildAnswerSubagentGuidelines(),
-      parameters: AnswerSubagentParams,
+        "Send a reply to a run that is waiting on a question. In serial mode this blocks until the run asks another question or finishes.",
+      promptSnippet: "Reply to a run's pending question",
+      promptGuidelines: buildReplyGuidelines(),
+      parameters: ReplyParams,
       defaultActive,
       executionMode: "sequential",
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -438,7 +438,7 @@ export default function (pi: ExtensionAPI) {
                 const list = m.list();
                 try {
                   onUpdate({
-                    content: [{ type: "text", text: formatSubagentList(list) }],
+                    content: [{ type: "text", text: formatRunList(list) }],
                     details: { status: "waiting", active: list.length },
                   });
                 } catch {
@@ -447,26 +447,26 @@ export default function (pi: ExtensionAPI) {
               }, 500)
             : undefined;
         try {
-          const result = await m.answer(params.childId, params.answer, {
+          const result = await m.answer(params.runId, params.answer, {
             wait: serial,
             signal,
           });
           if (result.event) {
             const details = {
-              childId: params.childId,
+              runId: params.runId,
               status: result.event.type,
             };
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
           }
-          return textResult(`Answer delivered to subagent ${params.childId}.`, {
-            childId: params.childId,
+          return textResult(`Reply delivered to run ${params.runId}.`, {
+            runId: params.runId,
             status: "answered",
           });
         } catch (err) {
           return errorResult((err as Error).message, {
-            childId: params.childId,
+            runId: params.runId,
             status: "error",
           });
         } finally {
@@ -476,43 +476,43 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.registerTool({
-      name: "list_subagents",
-      label: "List Subagents",
+      name: "list",
+      label: "List Runs",
       description:
-        "List subagents with their status, elapsed time, and activity.",
-      promptSnippet: "List subagents and their status",
+        "List runs with their status, elapsed time, and activity.",
+      promptSnippet: "List runs and their status",
       promptGuidelines: [
-        "Use list_subagents to inspect active and completed subagents.",
+        "Use list to inspect active and completed runs.",
       ],
-      parameters: ListSubagentsParams,
+      parameters: ListParams,
       defaultActive,
       executionMode: "sequential",
       async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
         const list = getManager(ctx).listAll();
-        return textResult(formatSubagentList(list, "No subagents."), {
+        return textResult(formatRunList(list, "No runs."), {
           count: list.length,
         });
       },
     });
 
     pi.registerTool({
-      name: "cancel_subagent",
-      label: "Cancel Subagent",
-      description: "Cancel a subagent and terminate its process.",
-      promptSnippet: "Cancel a running subagent",
-      parameters: CancelSubagentParams,
+      name: "stop",
+      label: "Stop",
+      description: "Stop a run and terminate its process.",
+      promptSnippet: "Stop a running run",
+      parameters: StopParams,
       defaultActive,
       executionMode: "sequential",
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
-          const result = await getManager(ctx).cancel(params.childId, params.reason);
+          const result = await getManager(ctx).cancel(params.runId, params.reason);
           return textResult(result.text, {
-            childId: params.childId,
+            runId: params.runId,
             status: result.status,
           });
         } catch (err) {
           return errorResult((err as Error).message, {
-            childId: params.childId,
+            runId: params.runId,
             status: "error",
           });
         }
@@ -527,7 +527,7 @@ export default function (pi: ExtensionAPI) {
       default: false,
     });
     pi.registerFlag("orchestrator-serial", {
-      description: "Use serial subagent execution (single-slot local inference)",
+      description: "Use serial run execution (single-slot local inference)",
       type: "boolean",
       default: false,
     });
@@ -544,11 +544,11 @@ export default function (pi: ExtensionAPI) {
             `orchestrator: ${modeEnabled ? "on" : "off"}`,
             `  serial: ${serial ? "on" : "off"}`,
             `  maxConcurrency: ${serial ? 1 : cfg.maxConcurrency}`,
-            `  maxChildren: ${cfg.maxChildren}`,
+            `  maxRuns: ${cfg.maxChildren}`,
             `  timeoutMs: ${cfg.timeoutMs}`,
-            `  active subagents: ${active.length}`,
+            `  active runs: ${active.length}`,
           ];
-          if (active.length > 0) lines.push(formatSubagentList(active));
+          if (active.length > 0) lines.push(formatRunList(active));
           ctx.ui.notify(lines.join("\n"), "info");
           return;
         }
@@ -590,10 +590,10 @@ export default function (pi: ExtensionAPI) {
       name: "ask_user",
       label: "Ask User",
       description:
-        "Ask the user a question when a subagent's question cannot be answered by the orchestrator. Supports optional choices or a free-form answer.",
+        "Ask the user a question when a run's question cannot be answered by the orchestrator. Supports optional choices or a free-form answer.",
       promptSnippet: "Ask the user a question",
       promptGuidelines: [
-        "Use ask_user only when neither you nor any parent agent can answer a subagent's question from the available context.",
+        "Use ask_user only when neither you nor any parent can answer a run's question from the available context.",
       ],
       parameters: AskUserParams,
       defaultActive: false,
@@ -643,15 +643,15 @@ export default function (pi: ExtensionAPI) {
     });
   } else {
     pi.registerTool({
-      name: "ask_parent",
+      name: "ask",
       label: "Ask Parent",
       description:
-        "Ask your parent agent a question and wait for the answer. Use when you need information or a decision you cannot resolve from your brief and context.",
-      promptSnippet: "Ask the parent agent a question",
+        "Ask your parent a question and wait for the answer. Use when you need information or a decision you cannot resolve from your brief and context.",
+      promptSnippet: "Ask your parent a question",
       promptGuidelines: [
-        "Use ask_parent when blocked or when a decision requires information you do not have. Include relevant context and options if applicable.",
+        "Use ask when blocked or when a decision requires information you do not have. Include relevant context and options if applicable.",
       ],
-      parameters: AskParentParams,
+      parameters: AskParams,
       defaultActive: true,
       executionMode: "sequential",
       async execute(_toolCallId, params, signal, _onUpdate, _ctx) {
@@ -663,7 +663,7 @@ export default function (pi: ExtensionAPI) {
         const token = process.env[ENV_TOKEN]?.trim();
         if (!address || !token) {
           return errorResult(
-            "ask_parent is unavailable: missing orchestrator IPC configuration.",
+            "ask is unavailable: missing orchestrator IPC configuration.",
             { status: "error" },
           );
         }
@@ -683,7 +683,7 @@ export default function (pi: ExtensionAPI) {
           });
         } catch (err) {
           return errorResult(
-            `ask_parent failed: ${(err as Error).message}. Stop and report the blocker to your parent.`,
+            `ask failed: ${(err as Error).message}. Stop and report the blocker to your parent.`,
             { status: "error" },
           );
         }
@@ -755,7 +755,7 @@ export default function (pi: ExtensionAPI) {
         buildOrchestratorSystemPromptSection({
           serial,
           maxConcurrency: serial ? 1 : config.maxConcurrency,
-          maxChildren: config.maxChildren,
+          maxRuns: config.maxChildren,
         });
     }
   });
@@ -767,12 +767,12 @@ export default function (pi: ExtensionAPI) {
       return {
         block: true,
         reason:
-          "Orchestrator mode: do not perform work directly. Delegate it to a subagent with spawn_subagent.",
+          "Orchestrator mode: do not perform work directly. Delegate it to a run with delegate.",
       };
     }
     return {
       block: true,
-      reason: `Orchestrator mode: tool "${event.toolName}" is disabled. Use only orchestration tools and delegate work to subagents.`,
+      reason: `Orchestrator mode: tool "${event.toolName}" is disabled. Use only orchestration tools and delegate work to runs.`,
     };
   });
 }

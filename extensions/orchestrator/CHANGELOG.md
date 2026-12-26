@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Renamed the public tools to short verb-first names and unified the vocabulary on **run**: `spawn_subagent` → `delegate`, `wait_subagent` → `collect`, `answer_subagent` → `reply`, `list_subagents` → `list`, `cancel_subagent` → `stop`, and `ask_parent` → `ask`. The `childId` parameter/details became `runId`.
+- Config: `maxRuns` / `PI_ORCHESTRATOR_MAX_RUNS` is the current name for the run limit; `maxChildren` / `PI_ORCHESTRATOR_MAX_CHILDREN` remain as legacy aliases.
+
 ## 0.7.3 - 2026-12-22
 
 - Generalized orchestrator prompt wording for broader task applicability: replaced spec-file/repo-specific recon guidance and absolute parallel-spawn wording with scope-based guidance.

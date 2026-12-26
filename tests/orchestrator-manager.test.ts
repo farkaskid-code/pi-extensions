@@ -212,7 +212,7 @@ describe("SubagentManager", () => {
     expect(children[0].getStatus()).toBe("waiting_for_answer");
 
     await expect(manager.spawn({ task: "second" })).rejects.toThrow(
-      /Serial mode: active subagent/,
+      /Serial mode: active run/,
     );
 
     await manager.answer("s1", "answer");
@@ -233,7 +233,7 @@ describe("SubagentManager", () => {
     const { manager } = makeManager({ maxChildren: 1 });
     await manager.spawn({ task: "one" });
     await expect(manager.spawn({ task: "two" })).rejects.toThrow(
-      /Subagent limit reached/,
+      /Run limit reached/,
     );
   });
 
@@ -262,7 +262,7 @@ describe("SubagentManager", () => {
 
   it("rejects answers for unknown children or children without pending questions", async () => {
     const { manager } = makeManager();
-    await expect(manager.answer("nope", "x")).rejects.toThrow(/Unknown subagent/);
+    await expect(manager.answer("nope", "x")).rejects.toThrow(/Unknown run/);
     await manager.spawn({ task: "work" });
     await expect(manager.answer("s1", "x")).rejects.toThrow(/no pending question/);
   });

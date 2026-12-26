@@ -2,7 +2,7 @@
  * Authenticated localhost JSONL channel for parent/child question bubbling.
  *
  * Each parent-child pair gets its own server on 127.0.0.1:0 with a random
- * token. The child opens a connection per `ask_parent` call, sends a hello +
+ * token. The child opens a connection per `ask` call, sends a hello +
  * question, and waits for an answer or cancellation.
  */
 
