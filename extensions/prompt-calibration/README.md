@@ -37,9 +37,11 @@ Default path: `~/.pi/agent/calibration-profiles.json` (respects `PI_CODING_AGENT
 
 ## Commands
 
-- `/calibrate` or `/calibrate list` — show model, active/default profile, thinking level, available profiles, file path.
+- `/calibrate` or `/calibrate menu` — open the combined menu: profiles (in file order), `stock` (no profile), and the model's raw thinking levels. Selecting a raw level turns the profile off and sets that level.
+- `/calibrate list` — show model, active/default profile, thinking level, available profiles, file path.
 - `/calibrate use <name>` (or `/calibrate <name>`) — activate a profile for this session.
 - `/calibrate next|prev` — cycle profiles for the current model.
+- Shift+Tab cycles profiles for the current model when `ui-changes` is loaded; models without profiles fall back to Pi's stock thinking-level cycle.
 - `/calibrate off` — deactivate for this session (stock Pi; restores the pre-profile thinking level).
 - `/calibrate default <name>|off` — persist or clear the model's default profile.
 - `/calibrate reload` — reload config and the profiles file, then reconcile the active profile.
