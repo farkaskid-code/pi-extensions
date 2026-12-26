@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 - 2026-12-26
+
+- Added a combined `/calibrate` menu (no args, or `/calibrate menu`) listing
+  profiles and raw thinking levels in one selector. Selecting a profile applies
+  its guidelines + thinking level; selecting a raw level turns the profile off
+  and sets that level.
+- Profile order now follows the profiles file's insertion order for cycling and
+  the menu.
+- Publishes the active profile name via `ctx.ui.setStatus("calibration", ...)`
+  for the prompt status row.
+- Added a synchronous `globalThis` bridge so ui-changes can cycle profiles on
+  Shift+Tab when the current model has profiles.
+
 ## 0.4.0 - 2026-12-16
 
 - Replaced guidelines/variant-directory config with model-specific calibration

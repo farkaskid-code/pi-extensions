@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-12-26
+
+- Status row shows the active calibration profile inline after the model name
+  (`Model · profile › project`) in accent color and hides `(level)` while a
+  profile is active. The `calibration` status is excluded from the right-side
+  status segments.
+- Shift+Tab (`app.thinking.cycle`) cycles calibration profiles when the current
+  model has profiles; otherwise it falls back to Pi's stock thinking-level
+  cycle.
+
 ## 0.2.0
 
 - Compact rendering for `delegate` tool rows: header shows the task's first line and concise right status (`9 tools · 1m15s`, `✓ 5 tools · 43.9s`, or colored `error`/`timeout`/`offline`/`aborted`/`depth_limit`); collapsed output shows live worker activity + touched files while running and touched files + summary when done; expanded view (`ctrl+o`) works both while running and once finished, showing full-width worker/task/files/verify brief plus live status or full summary.

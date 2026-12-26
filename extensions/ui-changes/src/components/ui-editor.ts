@@ -20,6 +20,7 @@ import {
 	type TuiMouseEventResult,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
+import { getCalibrationBridge } from "../lib/calibration-bridge.ts";
 import { formatChip, pickChipBg } from "../lib/chips.ts";
 import { debugLog } from "../lib/debug.ts";
 import {
@@ -52,6 +53,7 @@ export class UiEditor extends CustomEditor {
 	private uiState: UiState;
 	private ctx: ExtensionContext;
 	private getTheme: () => Theme;
+	private editorKeybindings: KeybindingsManager;
 	private contentLineCount = 0;
 	private topHidden = 0;
 	private bottomHidden = 0;
@@ -74,6 +76,24 @@ export class UiEditor extends CustomEditor {
 		this.uiState = state;
 		this.ctx = ctx;
 		this.getTheme = getTheme;
+		this.editorKeybindings = keybindings;
+	}
+
+	override handleInput(data: string): void {
+		// Shift+Tab (app.thinking.cycle) cycles calibration profiles when the
+		// current model has any; otherwise fall through to Pi's stock cycle.
+		if (this.editorKeybindings.matches(data, "app.thinking.cycle")) {
+			try {
+				const bridge = getCalibrationBridge();
+				if (bridge?.cycle(this.ctx, "next")) {
+					this.uiState.requestRender();
+					return;
+				}
+			} catch (error) {
+				debugLog("editor.calibrationCycle", error);
+			}
+		}
+		super.handleInput(data);
 	}
 
 	protected renderTopBorder(_width: number, hiddenLineCount: number): string {
@@ -332,6 +352,7 @@ export class UiEditor extends CustomEditor {
 		}
 		const statuses = this.uiState.footerData
 			? [...this.uiState.footerData.getExtensionStatuses()]
+					.filter(([key]) => key !== "calibration")
 					.sort(([a], [b]) => a.localeCompare(b))
 					.map(([, text]) => sanitizeLine(text))
 					.filter(Boolean)
@@ -341,6 +362,13 @@ export class UiEditor extends CustomEditor {
 			segments.push({ id: "statuses", text: theme.fg("dim", statuses), priority: 40 });
 		}
 		return segments.filter((segment) => visibleWidth(segment.text) > 0);
+	}
+
+	private getCalibrationProfile(): string | undefined {
+		const raw = this.uiState.footerData?.getExtensionStatuses().get("calibration");
+		if (!raw) return undefined;
+		const name = sanitizeLine(raw);
+		return name || undefined;
 	}
 
 	private formatModel(theme: Theme): string {
@@ -354,7 +382,11 @@ export class UiEditor extends CustomEditor {
 					: "model";
 		const name = truncatePlain(rawName, 28);
 		let text = theme.fg("muted", name);
-		if (model.reasoning) {
+		const profile = this.getCalibrationProfile();
+		if (profile) {
+			// A profile implies its thinking level, so show the profile instead of `(level)`.
+			text += theme.fg("dim", " · ") + theme.fg("accent", truncatePlain(profile, 14));
+		} else if (model.reasoning) {
 			const level = this.ctx.thinkingLevel || "off";
 			text += theme.fg("dim", ` (${level})`);
 		}

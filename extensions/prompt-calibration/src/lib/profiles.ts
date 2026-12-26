@@ -94,7 +94,38 @@ function isValidModelKey(key: string): boolean {
 }
 
 export function listProfileNames(modelProfiles: ModelProfiles | undefined): string[] {
-  return modelProfiles ? Object.keys(modelProfiles.profiles).sort() : [];
+  // Preserve the profiles file's insertion order: it is the cycle/menu order.
+  return modelProfiles ? Object.keys(modelProfiles.profiles) : [];
+}
+
+export interface ThinkingModelLike {
+  reasoning?: boolean;
+  thinkingLevelMap?: {
+    off?: string | null;
+    minimal?: string | null;
+    low?: string | null;
+    medium?: string | null;
+    high?: string | null;
+    xhigh?: string | null;
+    max?: string | null;
+  };
+}
+
+/**
+ * Mirror Pi's supported thinking levels for a model so the combined menu only
+ * offers levels the model can actually use.
+ */
+export function getAvailableThinkingLevels(
+  model: ThinkingModelLike | undefined,
+): CalibrationThinkingLevel[] {
+  if (!model) return [...THINKING_LEVELS];
+  if (!model.reasoning) return ["off"];
+  return THINKING_LEVELS.filter((level) => {
+    const mapped = model.thinkingLevelMap?.[level];
+    if (mapped === null) return false;
+    if (level === "xhigh" || level === "max") return mapped !== undefined;
+    return true;
+  });
 }
 
 /**

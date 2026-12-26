@@ -23,6 +23,7 @@ import {
 import {
   cycleProfile,
   emptyProfilesFile,
+  getAvailableThinkingLevels,
   isProfileName,
   isThinkingLevel,
   listProfileNames,
@@ -31,6 +32,11 @@ import {
   normalizeProfilesFile,
   resolveProfileSelection,
 } from "../extensions/prompt-calibration/src/lib/profiles.ts";
+import {
+  buildCalibrationMenuItems,
+  currentCalibrationMenuValue,
+  parseCalibrationMenuValue,
+} from "../extensions/prompt-calibration/src/lib/menu.ts";
 
 describe("prompt-calibration config", () => {
   it("normalizes valid patches and ignores invalid fields", () => {
@@ -142,7 +148,8 @@ describe("prompt-calibration profiles", () => {
       deep: { thinkingLevel: "high" },
       bare: { guidelines: "only guidelines" },
     });
-    expect(listProfileNames(file.models[model])).toEqual(["bare", "deep", "minimal"]);
+    // Insertion order is preserved: it is the cycle/menu order.
+    expect(listProfileNames(file.models[model])).toEqual(["minimal", "deep", "bare"]);
   });
 
   it("skips invalid entries and reports warnings", () => {
@@ -248,6 +255,82 @@ describe("prompt-calibration profiles", () => {
     expect(cycleProfile([], "minimal", "next")).toBeUndefined();
   });
 
+  it("derives available thinking levels from the model", () => {
+    expect(getAvailableThinkingLevels(undefined)).toEqual([
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(getAvailableThinkingLevels({ reasoning: false })).toEqual(["off"]);
+    expect(getAvailableThinkingLevels({ reasoning: true })).toEqual([
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+    ]);
+    expect(
+      getAvailableThinkingLevels({
+        reasoning: true,
+        thinkingLevelMap: { xhigh: "xhigh", max: null },
+      }),
+    ).toEqual(["off", "minimal", "low", "medium", "high", "xhigh"]);
+  });
+
+  it("builds combined menu items and parses values", () => {
+    const modelProfiles = {
+      default: "focused",
+      profiles: {
+        focused: { guidelines: "focus", thinkingLevel: "high" as const },
+        quick: { thinkingLevel: "low" as const },
+      },
+    };
+    const items = buildCalibrationMenuItems({
+      modelProfiles,
+      model: { reasoning: true },
+    });
+    expect(items.map((item) => item.value)).toEqual([
+      "profile:focused",
+      "profile:quick",
+      "stock",
+      "level:off",
+      "level:minimal",
+      "level:low",
+      "level:medium",
+      "level:high",
+    ]);
+    expect(items[0]).toMatchObject({
+      label: "focused",
+      description: "profile · high",
+      kind: "profile",
+    });
+    expect(items[1]).toMatchObject({
+      label: "quick",
+      description: "profile · low",
+      kind: "profile",
+    });
+    expect(items[2]).toMatchObject({
+      label: "stock",
+      description: "no profile (stock Pi)",
+      kind: "off",
+    });
+    expect(items[3]).toMatchObject({ label: "off", kind: "level" });
+
+    expect(
+      currentCalibrationMenuValue({ activeProfileName: "focused", currentThinkingLevel: "high" }),
+    ).toBe("profile:focused");
+    expect(currentCalibrationMenuValue({ currentThinkingLevel: "high" })).toBe("level:high");
+    expect(parseCalibrationMenuValue("profile:focused")).toEqual({
+      kind: "profile",
+      name: "focused",
+    });
+    expect(parseCalibrationMenuValue("level:high")).toEqual({ kind: "level", name: "high" });
+    expect(parseCalibrationMenuValue("stock")).toEqual({ kind: "off", name: "stock" });
+  });
 });
 
 describe("prompt-calibration profiles file I/O", () => {

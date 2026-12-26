@@ -16,7 +16,13 @@
  * Module layout: this file is wiring only. Pure logic lives in `src/lib/`.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CalibrationSelectorComponent } from "./components/calibration-selector.ts";
+import {
+  CALIBRATION_BRIDGE_KEY,
+  type CalibrationBridge,
+  type CalibrationBridgeContext,
+} from "./lib/bridge.ts";
 import { DEFAULT_CONFIG, type PromptCalibrationConfig } from "./lib/config.ts";
 import {
   loadProfilesFile,
@@ -27,6 +33,12 @@ import {
 } from "./lib/config-io.ts";
 import { applyDocsToggle, formatDocsStatus, resolveDocsEnabled } from "./lib/docs.ts";
 import {
+  buildCalibrationMenuItems,
+  currentCalibrationMenuValue,
+  parseCalibrationMenuValue,
+  type CalibrationMenuItem,
+} from "./lib/menu.ts";
+import {
   cycleProfile,
   emptyProfilesFile,
   getModelProfiles,
@@ -34,20 +46,28 @@ import {
   modelKey,
   resolveProfileSelection,
   type CalibrationProfile,
+  type CalibrationThinkingLevel,
   type ProfilesFile,
+  type ThinkingModelLike,
 } from "./lib/profiles.ts";
 
 type ThinkingLevel = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 
-interface ModelLike {
+interface ModelLike extends ThinkingModelLike {
   provider: string;
   id: string;
 }
 
-interface NotifyContext {
+interface StatusContext {
   model?: ModelLike;
+  ui: { setStatus?: (key: string, text: string | undefined) => void };
+}
+
+interface NotifyContext extends StatusContext {
   cwd: string;
-  ui: { notify: (msg: string, level?: "error" | "info" | "warning") => void };
+  ui: StatusContext["ui"] & {
+    notify: (msg: string, level?: "error" | "info" | "warning") => void;
+  };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -154,8 +174,16 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  function publishStatus(ctx: StatusContext): void {
+    try {
+      ctx.ui.setStatus?.("calibration", activeProfileName ?? undefined);
+    } catch {
+      // Older pi versions may not expose setStatus.
+    }
+  }
+
   function syncForCurrentModel(
-    ctx: { model?: ModelLike },
+    ctx: StatusContext,
     opts: { modelChanged?: boolean } = {},
   ): void {
     const key = currentModelKey(ctx);
@@ -167,6 +195,7 @@ export default function (pi: ExtensionAPI) {
         thinkingAppliedByProfile = false;
         baselineThinkingLevel = undefined;
       }
+      publishStatus(ctx);
       return;
     }
 
@@ -184,7 +213,38 @@ export default function (pi: ExtensionAPI) {
     activeProfileName = selection.name;
     activeProfile = selection.profile;
     applyThinking(selection.profile);
+    publishStatus(ctx);
   }
+
+  /**
+   * Synchronous profile cycle used by ui-changes when Shift+Tab is pressed.
+   * Returns false when the current model has no profiles, so the caller can
+   * fall back to Pi's stock thinking-level cycle.
+   */
+  function cycleProfileForContext(
+    ctx: CalibrationBridgeContext,
+    direction: "next" | "prev",
+  ): boolean {
+    const key = currentModelKey(ctx);
+    if (!key) return false;
+    const modelProfiles = getModelProfiles(profilesFile, key);
+    const names = listProfileNames(modelProfiles);
+    if (names.length === 0) return false;
+    const current = resolveProfileSelection({
+      modelProfiles,
+      sessionSelection: activeByModel.get(key),
+    });
+    const next = cycleProfile(names, current.name, direction);
+    if (!next) return false;
+    activeByModel.set(key, next);
+    syncForCurrentModel(ctx);
+    return true;
+  }
+
+  const bridge: CalibrationBridge = {
+    cycle: (ctx, direction) => cycleProfileForContext(ctx, direction),
+  };
+  (globalThis as Record<symbol, unknown>)[CALIBRATION_BRIDGE_KEY] = bridge;
 
   function formatStatus(ctx: { model?: ModelLike }): string {
     const key = currentModelKey(ctx);
@@ -269,9 +329,80 @@ export default function (pi: ExtensionAPI) {
     ctx.ui.notify(formatStatus(ctx), "info");
   }
 
+  async function openCalibrationMenu(ctx: ExtensionContext): Promise<void> {
+    const key = currentModelKey(ctx);
+    if (!key) {
+      ctx.ui.notify("prompt-calibration: no active model", "warning");
+      return;
+    }
+    if (typeof ctx.ui.custom !== "function") {
+      ctx.ui.notify(
+        "prompt-calibration: interactive menu unavailable; use /calibrate list",
+        "warning",
+      );
+      return;
+    }
+    const modelProfiles = getModelProfiles(profilesFile, key);
+    const items = buildCalibrationMenuItems({ modelProfiles, model: ctx.model });
+    const currentThinkingLevel = pi.getThinkingLevel() as CalibrationThinkingLevel;
+    const currentValue = currentCalibrationMenuValue({
+      activeProfileName,
+      currentThinkingLevel,
+    });
+
+    let choice: CalibrationMenuItem | undefined;
+    try {
+      choice = await ctx.ui.custom<CalibrationMenuItem | undefined>(
+        (_tui, theme, _keybindings, done) =>
+          new CalibrationSelectorComponent({
+            items,
+            currentValue,
+            defaultProfile: modelProfiles?.default,
+            theme,
+            onSelect: (item) => done(item),
+            onCancel: () => done(undefined),
+            onSelectAsDefault: (item) => {
+              if (item.kind !== "profile") {
+                ctx.ui.notify("prompt-calibration: only profiles can be set as default", "warning");
+                return;
+              }
+              const { name } = parseCalibrationMenuValue(item.value);
+              void setDefaultProfile(name, ctx);
+            },
+          }),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ctx.ui.notify(`prompt-calibration: menu failed: ${message}`, "warning");
+      return;
+    }
+
+    if (!choice) return;
+    const parsed = parseCalibrationMenuValue(choice.value);
+    if (parsed.kind === "profile") {
+      selectProfile(parsed.name, ctx);
+      return;
+    }
+    if (parsed.kind === "off") {
+      activeByModel.set(key, null);
+      syncForCurrentModel(ctx);
+      ctx.ui.notify(formatStatus(ctx), "info");
+      return;
+    }
+    // Raw thinking level: turn the profile off, restore baseline, then apply the chosen level.
+    activeByModel.set(key, null);
+    syncForCurrentModel(ctx);
+    pi.setThinkingLevel(parsed.name as CalibrationThinkingLevel);
+    publishStatus(ctx);
+    ctx.ui.notify(
+      `prompt-calibration: profile off, thinking level ${pi.getThinkingLevel()}`,
+      "info",
+    );
+  }
+
   pi.registerCommand("calibrate", {
     description:
-      "Show, switch, or set default calibration profiles (list|use|next|prev|off|default|reload|schema)",
+      "Open the calibration menu or manage profiles (menu|list|use|next|prev|off|default|reload|schema)",
     handler: async (args, ctx) => {
       await refreshProfilesIfChanged(ctx.cwd);
       syncForCurrentModel(ctx);
@@ -279,7 +410,11 @@ export default function (pi: ExtensionAPI) {
       const parts = args.trim().split(/\s+/).filter(Boolean);
       const cmd = (parts[0] ?? "").toLowerCase();
 
-      if (cmd === "" || cmd === "list") {
+      if (cmd === "" || cmd === "menu") {
+        await openCalibrationMenu(ctx);
+        return;
+      }
+      if (cmd === "list") {
         ctx.ui.notify(formatStatus(ctx), "info");
         return;
       }
@@ -355,9 +490,15 @@ export default function (pi: ExtensionAPI) {
     activeProfile = undefined;
     thinkingAppliedByProfile = false;
     baselineThinkingLevel = undefined;
+    (globalThis as Record<symbol, unknown>)[CALIBRATION_BRIDGE_KEY] = bridge;
     await loadProfiles(ctx.cwd);
     syncForCurrentModel(ctx, { modelChanged: true });
     notifyWarnings(ctx);
+  });
+
+  pi.on("session_shutdown", async () => {
+    const globals = globalThis as Record<symbol, unknown>;
+    if (globals[CALIBRATION_BRIDGE_KEY] === bridge) delete globals[CALIBRATION_BRIDGE_KEY];
   });
 
   pi.on("model_select", async (_event, ctx) => {
