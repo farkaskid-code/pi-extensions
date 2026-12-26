@@ -80,6 +80,15 @@ export class UiEditor extends CustomEditor {
 	}
 
 	override handleInput(data: string): void {
+		// Match CustomEditor's precedence: autocomplete page keys win over app actions.
+		if (
+			this.isShowingAutocomplete() &&
+			(this.editorKeybindings.matches(data, "tui.select.pageUp") ||
+				this.editorKeybindings.matches(data, "tui.select.pageDown"))
+		) {
+			super.handleInput(data);
+			return;
+		}
 		// Shift+Tab (app.thinking.cycle) cycles calibration profiles when the
 		// current model has any; otherwise fall through to Pi's stock cycle.
 		if (this.editorKeybindings.matches(data, "app.thinking.cycle")) {
