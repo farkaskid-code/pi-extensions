@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- Progress updates now carry the run's full current command (previously clipped to 48 characters) and include turns, tool calls, and input/output/reasoning token counts, so the expanded delegate view can show a turns/tokens stats line.
+
 ## 0.8.0
 
 - Renamed the public tools to short verb-first names and unified the vocabulary on **run**: `spawn_subagent` → `delegate`, `wait_subagent` → `collect`, `answer_subagent` → `reply`, `list_subagents` → `list`, `cancel_subagent` → `stop`, and `ask_parent` → `ask`. The `childId` parameter/details became `runId`.

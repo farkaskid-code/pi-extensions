@@ -3,6 +3,14 @@ import { WorkerEventStream } from "../extensions/delegate/src/lib/events.ts";
 import { MAX_TOUCHED_FILES } from "../extensions/delegate/src/lib/limits.ts";
 
 describe("WorkerEventStream", () => {
+  it("preserves long bash commands in lastTool without clipping", () => {
+    const stream = new WorkerEventStream();
+    const command = "npm run test -- tests/delegate-events.test.ts --reporter verbose && npm run check";
+    stream.feed(
+      JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command } }) + "\n",
+    );
+    expect(stream.snapshot().lastTool).toBe(`bash: ${command}`);
+  });
   it("parses chunked JSONL events, tracks touched files, usage, and final text", () => {
     const stream = new WorkerEventStream();
     const lines = [

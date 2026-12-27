@@ -320,7 +320,14 @@ export default function (pi: ExtensionAPI) {
                       text: formatProgressLine(modelForProgress, elapsedMs, snap),
                     },
                   ],
-                  details: { status: "running" },
+                  details: {
+                    status: "running",
+                    turns: snap.turns,
+                    toolCalls: snap.toolCalls,
+                    inputTokens: snap.inputTokens,
+                    outputTokens: snap.outputTokens,
+                    reasoningTokens: snap.reasoningTokens,
+                  },
                 });
               } catch {
                 // Ignore stale progress updates.

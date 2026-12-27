@@ -9,6 +9,7 @@ import {
 	firstLine,
 	formatDelegateBrief,
 	formatDelegateProgress,
+	formatDelegateStats,
 	formatRunHeader,
 	parseRunDetails,
 	runStatus,
@@ -307,6 +308,32 @@ describe("run header stripping", () => {
 
 	it("strips [run:] meta headers like [delegate:]", () => {
 		expect(stripDelegateMeta("[run: run=s1 · status=completed]\nTouched files: a.ts\n\nSummary")).toEqual(["Summary"]);
+	});
+});
+
+describe("formatDelegateStats", () => {
+	it("shows turns and token counts only, omitting elapsed/tool count", () => {
+		expect(
+			formatDelegateStats({
+				touchedFiles: [],
+				turns: 2,
+				toolCalls: 3,
+				inputTokens: 4100,
+				outputTokens: 1200,
+				reasoningTokens: 300,
+			}),
+		).toBe("2 turns · 4.1k in · 1.2k out · 300 reasoning");
+		expect(
+			formatDelegateStats({ touchedFiles: [], turns: 1, inputTokens: 500, outputTokens: 0, reasoningTokens: 0 }),
+		).toBe("1 turn · 500 in");
+		expect(formatDelegateStats({ touchedFiles: [], toolCalls: 3 })).toBeUndefined();
+		expect(formatDelegateStats(undefined)).toBeUndefined();
+	});
+
+	it("parses token counts from details", () => {
+		expect(
+			parseDelegateDetails({ status: "running", turns: 2, inputTokens: 4100, outputTokens: 1200, reasoningTokens: 300 })?.inputTokens,
+		).toBe(4100);
 	});
 });
 

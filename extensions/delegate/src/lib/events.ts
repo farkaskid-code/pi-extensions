@@ -28,8 +28,7 @@ function summarizeToolArg(toolName: string, args: unknown): string {
   }
   if (typeof obj.command === "string" && obj.command.trim()) {
     const flat = obj.command.trim().replace(/\s+/g, " ");
-    const clipped = flat.length > 48 ? `${flat.slice(0, 48)}…` : flat;
-    return `${toolName}: ${clipped}`;
+    return `${toolName}: ${flat}`;
   }
   if (typeof obj.action === "string") {
     return `${toolName} ${obj.action}`;

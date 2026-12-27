@@ -17,6 +17,7 @@ import {
 	firstLine,
 	formatDelegateBrief,
 	formatDelegateProgress,
+	formatDelegateStats,
 	formatRunHeader,
 	formatReadRange,
 	formatToolTime,
@@ -431,14 +432,18 @@ export function buildToolOutput(
 			}
 			if (options.isPartial) {
 				const progress = formatDelegateProgress(text);
-				if (progress || touched.length > 0) {
+				const stats = formatDelegateStats(details);
+				if (progress || stats || touched.length > 0) {
 					if (expandedLines.length > 0) expandedLines.push("");
 					if (progress) expandedLines.push(theme.fg("dim", "now:") + " " + styleOutput(progress));
+					if (stats) expandedLines.push(theme.fg("dim", stats));
 					for (const line of touched) expandedLines.push(theme.fg("dim", line));
 				}
 				return new CompactOutput(theme, expandedLines, indent, 0, true);
 			}
 
+			const stats = formatDelegateStats(details);
+			if (stats) expandedLines.push(theme.fg("dim", stats));
 			const bodyLines = stripDelegateMeta(text);
 			const resultLines = [...touched, ...(bodyLines.length > 0 ? bodyLines : rawLines)];
 			const styledResult = previewLines(theme, resultLines, true, expandHint, "start", (line) =>

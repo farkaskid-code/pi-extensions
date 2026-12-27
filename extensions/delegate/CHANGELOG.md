@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Progress updates now carry the worker's full current command (previously clipped to 48 characters) and include input/output/reasoning token counts in `onUpdate` and final result details, so the expanded delegate view can show a turns/tokens stats line.
+
 ## 0.1.0
 
 Initial release of the `delegate` extension.

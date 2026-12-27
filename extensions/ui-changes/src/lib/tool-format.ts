@@ -2,7 +2,7 @@
 
 import { basename } from "node:path";
 import type { AgentToolResult, ToolExecutionStartEvent } from "@earendil-works/pi-coding-agent";
-import { formatDuration } from "./metrics.ts";
+import { formatDuration, formatTokens } from "./metrics.ts";
 import { sanitizeLine, stripAnsi, truncatePlain } from "./text.ts";
 
 export type ToolArgs = Record<string, unknown>;
@@ -160,6 +160,9 @@ export interface DelegateToolDetails {
 	toolCalls?: number;
 	touchedFiles: string[];
 	elapsedMs?: number;
+	inputTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -174,16 +177,51 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 	const model = typeof record.model === "string" ? record.model : undefined;
 	const turns = asNumber(record.turns);
 	const toolCalls = asNumber(record.toolCalls);
+	const inputTokens = asNumber(record.inputTokens);
+	const outputTokens = asNumber(record.outputTokens);
+	const reasoningTokens = asNumber(record.reasoningTokens);
 	const touchedFiles = Array.isArray(record.touchedFiles)
 		? record.touchedFiles.filter((file): file is string => typeof file === "string" && file.trim() !== "")
 		: [];
-	if (status === undefined && model === undefined && turns === undefined && toolCalls === undefined && touchedFiles.length === 0) {
+	if (
+		status === undefined &&
+		model === undefined &&
+		turns === undefined &&
+		toolCalls === undefined &&
+		inputTokens === undefined &&
+		outputTokens === undefined &&
+		reasoningTokens === undefined &&
+		touchedFiles.length === 0
+	) {
 		return undefined;
 	}
 	const thinking = typeof record.thinking === "string" ? record.thinking : undefined;
 	const depth = asNumber(record.depth);
 	const elapsedMs = asNumber(record.elapsedMs);
-	return { model, thinking, depth, status, turns, toolCalls, touchedFiles, elapsedMs };
+	return {
+		model,
+		thinking,
+		depth,
+		status,
+		turns,
+		toolCalls,
+		touchedFiles,
+		elapsedMs,
+		inputTokens,
+		outputTokens,
+		reasoningTokens,
+	};
+}
+
+/** Expanded-only stats line: turns and token counts not already shown in the status row. */
+export function formatDelegateStats(details: DelegateToolDetails | undefined): string | undefined {
+	if (!details) return undefined;
+	const parts: string[] = [];
+	if (details.turns) parts.push(`${details.turns} turn${details.turns === 1 ? "" : "s"}`);
+	if (details.inputTokens) parts.push(`${formatTokens(details.inputTokens)} in`);
+	if (details.outputTokens) parts.push(`${formatTokens(details.outputTokens)} out`);
+	if (details.reasoningTokens) parts.push(`${formatTokens(details.reasoningTokens)} reasoning`);
+	return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 /** Model id without its `provider/` prefix, capped for the compact status row. */
