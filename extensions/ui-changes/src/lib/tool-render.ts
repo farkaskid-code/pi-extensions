@@ -457,10 +457,10 @@ export function buildToolOutput(
 			const isOrchestrator = ORCHESTRATOR_TOOL_NAMES.has(toolName);
 			const lines = isOrchestrator ? stripRunHeader(rawLines) : rawLines;
 			const stats = options.expanded && isOrchestrator ? formatDelegateStats(parseRunDetails(result.details)) : undefined;
-			const body = stats ? [stats, ...lines] : lines;
+			const body = stats ? [...lines, stats] : lines;
 			return output(
 				previewLines(theme, body, options.expanded, expandHint, "start", (line, index) =>
-					stats && index === 0 ? theme.fg("dim", line) : styleOutput(line),
+					stats && index === body.length - 1 ? theme.fg("dim", line) : styleOutput(line),
 				),
 			);
 		}
