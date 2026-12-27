@@ -213,8 +213,15 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 	};
 }
 
+export interface DelegateStats {
+	turns?: number;
+	inputTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
+}
+
 /** Expanded-only stats line: turns and token counts not already shown in the status row. */
-export function formatDelegateStats(details: DelegateToolDetails | undefined): string | undefined {
+export function formatDelegateStats(details: DelegateStats | undefined): string | undefined {
 	if (!details) return undefined;
 	const parts: string[] = [];
 	if (details.turns) parts.push(`${details.turns} turn${details.turns === 1 ? "" : "s"}`);
@@ -299,6 +306,13 @@ export interface RunDetails {
 	status?: string;
 	active?: number;
 	count?: number;
+	turns?: number;
+	toolCalls?: number;
+	touchedFiles?: string[];
+	inputTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
+	elapsedMs?: number;
 }
 
 export function parseRunDetails(details: unknown): RunDetails | undefined {
@@ -306,10 +320,45 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 	const record = details as Record<string, unknown>;
 	const runId = typeof record.runId === "string" && record.runId ? record.runId : undefined;
 	const status = typeof record.status === "string" && record.status ? record.status : undefined;
-	const active = typeof record.active === "number" && Number.isFinite(record.active) ? record.active : undefined;
-	const count = typeof record.count === "number" && Number.isFinite(record.count) ? record.count : undefined;
-	if (runId === undefined && status === undefined && active === undefined && count === undefined) return undefined;
-	return { runId, status, active, count };
+	const active = asNumber(record.active);
+	const count = asNumber(record.count);
+	const turns = asNumber(record.turns);
+	const toolCalls = asNumber(record.toolCalls);
+	const touchedFiles = Array.isArray(record.touchedFiles)
+		? record.touchedFiles.filter((file): file is string => typeof file === "string" && file.trim() !== "")
+		: undefined;
+	const inputTokens = asNumber(record.inputTokens);
+	const outputTokens = asNumber(record.outputTokens);
+	const reasoningTokens = asNumber(record.reasoningTokens);
+	const elapsedMs = asNumber(record.elapsedMs);
+	if (
+		runId === undefined &&
+		status === undefined &&
+		active === undefined &&
+		count === undefined &&
+		turns === undefined &&
+		toolCalls === undefined &&
+		inputTokens === undefined &&
+		outputTokens === undefined &&
+		reasoningTokens === undefined &&
+		elapsedMs === undefined &&
+		(touchedFiles === undefined || touchedFiles.length === 0)
+	) {
+		return undefined;
+	}
+	return {
+		runId,
+		status,
+		active,
+		count,
+		turns,
+		toolCalls,
+		touchedFiles,
+		inputTokens,
+		outputTokens,
+		reasoningTokens,
+		elapsedMs,
+	};
 }
 
 /** One-line header for an orchestrator tool call: tool name plus its identifying arg. */
@@ -341,23 +390,28 @@ export interface RunStatus {
 
 /** Status label for an orchestrator tool result, with the color kind the renderer applies. */
 export function runStatus(toolName: string, details: RunDetails | undefined, durationMs: number | undefined, isPartial: boolean): RunStatus {
-	const elapsed = formatToolTime(durationMs);
-	if (isPartial) return { label: elapsed || "…", kind: "dim" };
+	const elapsed = formatToolTime(durationMs ?? details?.elapsedMs);
+	const tools =
+		details?.toolCalls && details.toolCalls > 0
+			? `${details.toolCalls} ${details.toolCalls === 1 ? "tool" : "tools"}`
+			: "";
+	const parts = [tools, elapsed].filter(Boolean).join(" · ");
+	if (isPartial) return { label: parts || "…", kind: "dim" };
 	if (toolName === "list" && details?.count !== undefined) {
 		return { label: `${details.count} run${details.count === 1 ? "" : "s"}`, kind: "dim" };
 	}
 	const status = details?.status;
 	if (status === "error" || status === "timeout" || status === "failed") {
-		return { label: status + (elapsed ? ` ${elapsed}` : ""), kind: "error" };
+		return { label: status + (parts ? ` · ${parts}` : ""), kind: "error" };
 	}
 	if (status === "question" || status === "needs_answer" || status === "waiting_for_answer") {
-		return { label: status + (elapsed ? ` ${elapsed}` : ""), kind: "warning" };
+		return { label: status + (parts ? ` · ${parts}` : ""), kind: "warning" };
 	}
 	if (status === "completed" || status === "answered") {
-		return { label: `✓${elapsed ? ` ${elapsed}` : ""}`, kind: "success" };
+		return { label: `✓${parts ? ` ${parts}` : ""}`, kind: "success" };
 	}
-	if (status) return { label: status + (elapsed ? ` ${elapsed}` : ""), kind: "dim" };
-	return { label: `✓${elapsed ? ` ${elapsed}` : ""}`, kind: "success" };
+	if (status) return { label: status + (parts ? ` · ${parts}` : ""), kind: "dim" };
+	return { label: `✓${parts ? ` ${parts}` : ""}`, kind: "success" };
 }
 
 /** The live activity a streamed progress line carries after its `(model, 12s · 3 tools)` prefix. */

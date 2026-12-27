@@ -454,10 +454,13 @@ export function buildToolOutput(
 			return new CompactOutput(theme, expandedLines, indent, 0, true);
 		}
 		default: {
-			const lines = ORCHESTRATOR_TOOL_NAMES.has(toolName) ? stripRunHeader(rawLines) : rawLines;
+			const isOrchestrator = ORCHESTRATOR_TOOL_NAMES.has(toolName);
+			const lines = isOrchestrator ? stripRunHeader(rawLines) : rawLines;
+			const stats = options.expanded && isOrchestrator ? formatDelegateStats(parseRunDetails(result.details)) : undefined;
+			const body = stats ? [stats, ...lines] : lines;
 			return output(
-				previewLines(theme, lines, options.expanded, expandHint, "start", (line) =>
-					styleOutput(line),
+				previewLines(theme, body, options.expanded, expandHint, "start", (line, index) =>
+					stats && index === 0 ? theme.fg("dim", line) : styleOutput(line),
 				),
 			);
 		}

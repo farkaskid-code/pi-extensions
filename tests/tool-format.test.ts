@@ -276,7 +276,8 @@ describe("formatRunHeader", () => {
 describe("parseRunDetails and runStatus", () => {
 	it("parses runId/status/count and ignores non-run details", () => {
 		expect(parseRunDetails({ runId: "s1", status: "running" })).toEqual({ runId: "s1", status: "running", active: undefined, count: undefined });
-		expect(parseRunDetails({ count: 3 })).toEqual({ runId: undefined, status: undefined, active: undefined, count: 3 });
+		expect(parseRunDetails({ count: 3 })).toEqual({ runId: undefined, status: undefined, active: undefined, count: 3, turns: undefined, toolCalls: undefined, touchedFiles: undefined, inputTokens: undefined, outputTokens: undefined, reasoningTokens: undefined, elapsedMs: undefined });
+		expect(parseRunDetails({ runId: "s1", status: "completed", turns: 2, toolCalls: 3, touchedFiles: ["a.ts"], inputTokens: 100, outputTokens: 50, reasoningTokens: 10, elapsedMs: 1500 })).toMatchObject({ turns: 2, toolCalls: 3, touchedFiles: ["a.ts"], inputTokens: 100, outputTokens: 50, reasoningTokens: 10, elapsedMs: 1500 });
 		expect(parseRunDetails({ model: "qwen" })).toBeUndefined();
 		expect(parseRunDetails(null)).toBeUndefined();
 	});
@@ -289,11 +290,22 @@ describe("parseRunDetails and runStatus", () => {
 	});
 
 	it("warns on question/needs_answer and errors on failed, checks on completed", () => {
-		expect(runStatus("collect", { status: "question" }, 1500, false)).toEqual({ label: "question 1.5s", kind: "warning" });
+		expect(runStatus("collect", { status: "question" }, 1500, false)).toEqual({ label: "question · 1.5s", kind: "warning" });
 		expect(runStatus("reply", { status: "needs_answer" }, undefined, false)).toEqual({ label: "needs_answer", kind: "warning" });
-		expect(runStatus("delegate", { status: "failed" }, 90000, false)).toEqual({ label: "failed 1m30s", kind: "error" });
+		expect(runStatus("delegate", { status: "failed" }, 90000, false)).toEqual({ label: "failed · 1m30s", kind: "error" });
 		expect(runStatus("collect", { status: "completed" }, 1500, false)).toEqual({ label: "✓ 1.5s", kind: "success" });
 		expect(runStatus("ask_user", { status: "cancelled" }, undefined, false)).toEqual({ label: "cancelled", kind: "dim" });
+	});
+
+	it("includes tool count in the status and reads elapsedMs from details", () => {
+		expect(runStatus("collect", { status: "completed", toolCalls: 3, elapsedMs: 65000 }, undefined, false)).toEqual({
+			label: "✓ 3 tools · 1m5s",
+			kind: "success",
+		});
+		expect(runStatus("delegate", { status: "running", toolCalls: 2 }, 12000, true)).toEqual({
+			label: "2 tools · 12.0s",
+			kind: "dim",
+		});
 	});
 });
 
@@ -315,18 +327,16 @@ describe("formatDelegateStats", () => {
 	it("shows turns and token counts only, omitting elapsed/tool count", () => {
 		expect(
 			formatDelegateStats({
-				touchedFiles: [],
 				turns: 2,
-				toolCalls: 3,
 				inputTokens: 4100,
 				outputTokens: 1200,
 				reasoningTokens: 300,
 			}),
 		).toBe("2 turns · 4.1k in · 1.2k out · 300 reasoning");
 		expect(
-			formatDelegateStats({ touchedFiles: [], turns: 1, inputTokens: 500, outputTokens: 0, reasoningTokens: 0 }),
+			formatDelegateStats({ turns: 1, inputTokens: 500, outputTokens: 0, reasoningTokens: 0 }),
 		).toBe("1 turn · 500 in");
-		expect(formatDelegateStats({ touchedFiles: [], toolCalls: 3 })).toBeUndefined();
+		expect(formatDelegateStats({})).toBeUndefined();
 		expect(formatDelegateStats(undefined)).toBeUndefined();
 	});
 

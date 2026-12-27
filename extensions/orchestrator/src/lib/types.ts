@@ -32,6 +32,7 @@ export interface ChildResult {
   touchedFiles: string[];
   inputTokens: number;
   outputTokens: number;
+  reasoningTokens: number;
   elapsedMs: number;
 }
 

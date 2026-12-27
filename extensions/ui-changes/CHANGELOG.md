@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- Orchestrator tool statuses now include the run's tool-call count (`3 tools · 12s`, `✓ 3 tools · 1m5s`) and fall back to `details.elapsedMs` when no duration is supplied.
+- Expanded `collect`/`reply`/`stop` results show the same turns/tokens stats line as `delegate`.
+
 ## 0.5.0
 
 - Delegate expanded views (running and finished) now show a stats line with turns and token counts (input/output/reasoning), sourced from the delegate/orchestrator progress and result details. Elapsed time and tool count stay in the right-hand status only.

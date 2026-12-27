@@ -132,6 +132,7 @@ class FakeChild implements ChildHandle {
       touchedFiles: [],
       inputTokens: 10,
       outputTokens: 5,
+      reasoningTokens: 0,
       elapsedMs: 1000,
     };
   }

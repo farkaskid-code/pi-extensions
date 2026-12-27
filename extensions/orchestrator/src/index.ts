@@ -42,6 +42,7 @@ import {
   ENV_TOKEN,
 } from "./lib/limits.ts";
 import { SubagentManager } from "./lib/manager.ts";
+import type { ChildResult } from "./lib/types.ts";
 import {
   DOCS_DISABLED_PLACEHOLDER,
   buildDelegateGuidelines,
@@ -192,6 +193,22 @@ function errorResult(text: string, details: Record<string, unknown> = {}) {
 
 function eventIsError(event: { type: string }): boolean {
   return event.type === "failed" || event.type === "timeout";
+}
+
+/** Tool result details for a run event, including metrics when the event carries a result. */
+function eventDetails(runId: string, event: { type: string; result?: ChildResult }): Record<string, unknown> {
+  const details: Record<string, unknown> = { runId, status: event.type };
+  const result = event.result;
+  if (result) {
+    details.turns = result.turns;
+    details.toolCalls = result.toolCalls;
+    details.touchedFiles = result.touchedFiles;
+    details.inputTokens = result.inputTokens;
+    details.outputTokens = result.outputTokens;
+    details.reasoningTokens = result.reasoningTokens;
+    details.elapsedMs = result.elapsedMs;
+  }
+  return details;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -352,10 +369,7 @@ export default function (pi: ExtensionAPI) {
           });
 
           if (result.event) {
-            const details = {
-              runId: result.childId,
-              status: result.event.type,
-            };
+            const details = eventDetails(result.childId, result.event);
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
@@ -410,10 +424,8 @@ export default function (pi: ExtensionAPI) {
             timeoutMs: params.timeoutMs,
             signal,
           });
-          const details = {
-            status: event.type,
-            ...(params.runId ? { runId: params.runId } : {}),
-          };
+          const runId = params.runId ?? ("childId" in event ? event.childId : undefined);
+          const details = runId ? eventDetails(runId, event) : { status: event.type };
           return eventIsError(event)
             ? errorResult(formatManagerEvent(event), details)
             : textResult(formatManagerEvent(event), details);
@@ -459,10 +471,7 @@ export default function (pi: ExtensionAPI) {
             signal,
           });
           if (result.event) {
-            const details = {
-              runId: params.runId,
-              status: result.event.type,
-            };
+            const details = eventDetails(params.runId, result.event);
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
@@ -513,10 +522,7 @@ export default function (pi: ExtensionAPI) {
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
           const result = await getManager(ctx).cancel(params.runId, params.reason);
-          return textResult(result.text, {
-            runId: params.runId,
-            status: result.status,
-          });
+          return textResult(result.text, eventDetails(params.runId, { type: result.status, result }));
         } catch (err) {
           return errorResult((err as Error).message, {
             runId: params.runId,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- `delegate`, `collect`, `reply`, and `stop` result details now include the run's `turns`, `toolCalls`, `touchedFiles`, `inputTokens`, `outputTokens`, `reasoningTokens`, and `elapsedMs` (when the event carries a result), and `ChildResult` exposes `reasoningTokens`.
+
 ## 0.9.0
 
 - Progress updates now carry the run's full current command (previously clipped to 48 characters) and include turns, tool calls, and input/output/reasoning token counts, so the expanded delegate view can show a turns/tokens stats line.
