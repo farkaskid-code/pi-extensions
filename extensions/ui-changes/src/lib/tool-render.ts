@@ -443,7 +443,6 @@ export function buildToolOutput(
 			}
 
 			const stats = formatDelegateStats(details);
-			if (stats) expandedLines.push(theme.fg("dim", stats));
 			const bodyLines = stripDelegateMeta(text);
 			const resultLines = [...touched, ...(bodyLines.length > 0 ? bodyLines : rawLines)];
 			const styledResult = previewLines(theme, resultLines, true, expandHint, "start", (line) =>
@@ -451,6 +450,7 @@ export function buildToolOutput(
 			);
 			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push("");
 			expandedLines.push(...styledResult);
+			if (stats) expandedLines.push(theme.fg("dim", stats));
 			return new CompactOutput(theme, expandedLines, indent, 0, true);
 		}
 		default: {
