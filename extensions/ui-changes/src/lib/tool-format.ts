@@ -365,7 +365,10 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 export function formatRunHeader(toolName: string, args: ToolArgs | undefined): string {
 	if (!args || typeof args !== "object") return toolName;
 	switch (toolName) {
-		case "collect":
+		case "collect": {
+			const runId = argString(args, "runId");
+			return runId ? `collect ${runId}` : "collect";
+		}
 		case "reply":
 		case "stop": {
 			const runId = argString(args, "runId");

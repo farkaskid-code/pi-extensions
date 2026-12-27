@@ -264,7 +264,7 @@ describe("stripDelegateMeta", () => {
 describe("formatRunHeader", () => {
 	it("shows runId for collect/reply/stop and the question for ask/ask_user", () => {
 		expect(formatRunHeader("collect", { runId: "s1" })).toBe("collect s1");
-		expect(formatRunHeader("collect", {})).toBe("collect …");
+		expect(formatRunHeader("collect", {})).toBe("collect");
 		expect(formatRunHeader("reply", { runId: "s2" })).toBe("reply s2");
 		expect(formatRunHeader("stop", { runId: "s3" })).toBe("stop s3");
 		expect(formatRunHeader("ask", { question: "Which database?\ncontext" })).toBe("ask Which database?");
