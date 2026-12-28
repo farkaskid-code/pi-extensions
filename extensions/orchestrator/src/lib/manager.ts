@@ -188,16 +188,24 @@ export class SubagentManager {
       let thinking = resolveChildThinking(config, request.thinking, undefined, request.parentThinking);
       let guidelines: string | undefined;
       let profileDisplay: string | undefined;
-      if (request.childDefaults && this.options.resolveProfile && model === request.childDefaults.model) {
-        const resolved = await this.options.resolveProfile(request.childDefaults.model, request.childDefaults.profile);
+      // Session child defaults give an explicit profile decision (name, default,
+      // or off) when the resolved model matches them. Otherwise fall back to
+      // the resolved model's default profile — this is what makes `inherit`
+      // (config or per-delegate) inherit the profile as well as the model.
+      const profileDecision =
+        request.childDefaults && model === request.childDefaults.model
+          ? request.childDefaults.profile
+          : undefined;
+      if (this.options.resolveProfile && model) {
+        const resolved = await this.options.resolveProfile(model, profileDecision);
         if (resolved.missing) {
           throw new Error(
-            `Child profile "${resolved.profileName}" not found for model "${request.childDefaults.model}". Available: ${resolved.available?.join(", ") || "(none)"}`,
+            `Child profile "${resolved.profileName}" not found for model "${model}". Available: ${resolved.available?.join(", ") || "(none)"}`,
           );
         }
         if (!request.thinking && resolved.thinkingLevel) thinking = resolved.thinkingLevel;
         guidelines = resolved.guidelines;
-        profileDisplay = resolved.profileName ?? (request.childDefaults.profile === null ? "off" : undefined);
+        profileDisplay = resolved.profileName ?? (profileDecision === null ? "off" : undefined);
       }
       const timeoutMs =
         request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs)

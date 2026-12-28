@@ -206,6 +206,49 @@ describe("manager session child defaults", () => {
     expect(children[0].options.guidelines).toBeUndefined();
   });
 
+  it("inherits the default profile when the model is inherit (no session defaults)", async () => {
+    const { manager, children } = makeManager();
+    const spawned = await manager.spawn({
+      task: "work",
+      activeModel: { provider: "strata", id: "qwen4" },
+      parentThinking: "medium",
+    });
+    expect(children[0].options.model).toBe("strata/qwen4");
+    expect(children[0].options.thinking).toBe("low");
+    expect(children[0].options.guidelines).toBe("Be quick and tight.");
+    expect(children[0].options.profile).toBe("quick");
+    expect(spawned.profile).toBe("quick");
+  });
+
+  it("falls back to the inherited model's default profile when a per-delegate inherit overrides session defaults", async () => {
+    const { manager, children } = makeManager();
+    const spawned = await manager.spawn({
+      task: "work",
+      childDefaults: { model: "other/model", profile: "plain" },
+      model: "inherit",
+      activeModel: { provider: "strata", id: "qwen4" },
+      parentThinking: "medium",
+    });
+    expect(children[0].options.model).toBe("strata/qwen4");
+    expect(children[0].options.guidelines).toBe("Be quick and tight.");
+    expect(children[0].options.profile).toBe("quick");
+    expect(spawned.profile).toBe("quick");
+  });
+
+  it("falls back to the override model's default profile when it differs from session defaults", async () => {
+    const { manager, children } = makeManager();
+    await manager.spawn({
+      task: "work",
+      childDefaults: { model: "other/model", profile: "plain" },
+      model: "strata/qwen4",
+      activeModel: { provider: "p", id: "m" },
+      parentThinking: "medium",
+    });
+    expect(children[0].options.model).toBe("strata/qwen4");
+    expect(children[0].options.guidelines).toBe("Be quick and tight.");
+    expect(children[0].options.profile).toBe("quick");
+  });
+
   it("rejects a missing explicit profile", async () => {
     const { manager } = makeManager();
     await expect(

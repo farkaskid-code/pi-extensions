@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.0
+
+- Fixed profile inheritance when the child model is `inherit` (config or per-delegate): profile resolution now falls back to the resolved model's default profile from `calibration-profiles.json` whenever no session child-default decision applies, instead of only when session defaults match the model. Guidelines and profile thinking level are passed to the run as before.
+
 ## 0.19.0
 
 - Parent prompt gains a one-line delegation nudge: delegate when it would keep bulk work out of this thread's context.
