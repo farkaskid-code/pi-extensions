@@ -435,7 +435,7 @@ export default function (pi: ExtensionAPI) {
             signal,
           });
           const runId = params.runId ?? ("childId" in event ? event.childId : undefined);
-          const details = runId ? eventDetails(runId, event) : { status: event.type };
+          const details = runId ? eventDetails(runId, event, m.contextWindowForRun(runId)) : { status: event.type };
           return eventIsError(event)
             ? errorResult(formatManagerEvent(event), details)
             : textResult(formatManagerEvent(event), details);
@@ -481,7 +481,7 @@ export default function (pi: ExtensionAPI) {
             signal,
           });
           if (result.event) {
-            const details = eventDetails(params.runId, result.event);
+            const details = eventDetails(params.runId, result.event, m.contextWindowForRun(params.runId));
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
@@ -531,8 +531,9 @@ export default function (pi: ExtensionAPI) {
       executionMode: "sequential",
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
-          const result = await getManager(ctx).cancel(params.runId, params.reason);
-          return textResult(result.text, eventDetails(params.runId, { type: result.status, result }));
+          const m = getManager(ctx);
+          const result = await m.cancel(params.runId, params.reason);
+          return textResult(result.text, eventDetails(params.runId, { type: result.status, result }, m.contextWindowForRun(params.runId)));
         } catch (err) {
           return errorResult((err as Error).message, {
             runId: params.runId,

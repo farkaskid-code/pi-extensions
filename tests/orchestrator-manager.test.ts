@@ -195,6 +195,21 @@ describe("SubagentManager", () => {
     expect(manager.list()).toHaveLength(0);
   });
 
+  it("remembers the inherited context window per run, but not for explicit model overrides", async () => {
+    const { manager } = makeManager();
+    const inherited = await manager.spawn({
+      task: "inherited",
+      activeModel: { provider: "p", id: "m", contextWindow: 200000 },
+    });
+    expect(manager.contextWindowForRun(inherited.childId)).toBe(200000);
+    const explicit = await manager.spawn({
+      task: "explicit",
+      model: "other/model",
+      activeModel: { provider: "p", id: "m", contextWindow: 200000 },
+    });
+    expect(manager.contextWindowForRun(explicit.childId)).toBeUndefined();
+  });
+
   it("returns idle when there are no active children", async () => {
     const { manager } = makeManager();
     expect(await manager.waitForEvent()).toEqual({ type: "idle" });

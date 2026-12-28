@@ -28,8 +28,24 @@ describe("orchestrator WorkerEventStream", () => {
       }) + "\n",
     );
     expect(stream.snapshot().compactions).toBe(1);
+    expect(stream.snapshot().lastCompaction).toEqual({
+      reason: "threshold",
+      tokensBefore: 45000,
+      tokensAfter: 12000,
+    });
+    // An unflagged compaction_end must not count as success.
+    stream.feed(
+      JSON.stringify({
+        type: "compaction_end",
+        reason: "unflagged",
+        result: { tokensBefore: 1000, estimatedTokensAfter: 500 },
+      }) + "\n",
+    );
+    expect(stream.snapshot().compactions).toBe(1);
+    // A tokenless success clears the previous compaction's token sizes.
     stream.feed(JSON.stringify({ type: "compaction_end", reason: "manual", aborted: false }) + "\n");
     expect(stream.snapshot().compactions).toBe(2);
+    expect(stream.snapshot().lastCompaction).toBeUndefined();
   });
 
   it("tracks contextTokens as the most recent prompt size (input + cacheRead + cacheWrite)", () => {

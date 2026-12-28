@@ -172,8 +172,13 @@ export class WorkerEventStream {
     }
 
     if (type === "compaction_end") {
-      if (ev.aborted !== true) {
+      // Only an explicit `aborted: false` is a successful compaction; aborted or
+      // unflagged endings must not inflate the count.
+      if (ev.aborted === false) {
         this.compactions++;
+        // Describe only this compaction: a tokenless compaction must not leave
+        // the previous one's sizes attached to the new count.
+        this.lastCompaction = undefined;
         const result = ev.result as Record<string, unknown> | undefined;
         if (result && typeof result === "object") {
           const tokensBefore = Number(result.tokensBefore) || undefined;

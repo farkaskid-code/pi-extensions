@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0
+
+- `collect`/`reply`/`stop` now forward `contextWindow` (recorded per run at spawn, inherited-model only), so their expanded stats show context usage as a percentage like `delegate` instead of the raw-token fallback.
+- Compaction tracking now counts only explicit `aborted: false` endings, and a tokenless successful compaction clears the previous `lastCompaction` instead of leaving its token sizes attached to the new count.
+
 ## 0.13.0
 
 - Worker streams now track successful `compaction_end` events (count plus the last compaction's `tokensBefore`/`estimatedTokensAfter`), forwarded through run details so the expanded stats line can show compaction.

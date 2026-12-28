@@ -5,6 +5,7 @@
 
 import { ChildAgent, type ChildAgentOptions } from "./child.ts";
 import {
+  contextWindowForChild,
   resolveModelForChild,
   resolveThinkingForChild,
   type OrchestratorConfig,
@@ -56,7 +57,7 @@ export interface SpawnRequest {
   thinking?: ThinkingLevel;
   timeoutMs?: number;
   signal?: AbortSignal;
-  activeModel?: { provider?: string; id?: string };
+  activeModel?: { provider?: string; id?: string; contextWindow?: number };
   parentThinking?: ThinkingLevel;
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
 }
@@ -109,6 +110,7 @@ export class SubagentManager {
   private readonly children = new Map<string, ChildHandle>();
   private readonly allSummaries = new Map<string, ChildSummary>();
   private readonly results = new Map<string, ChildResult>();
+  private readonly contextWindows = new Map<string, number>();
   private readonly queues = new Map<string, ChildEvent[]>();
   private readonly waiters = new Set<() => void>();
   private counter = 0;
@@ -216,6 +218,8 @@ export class SubagentManager {
 
       this.children.set(childId, child);
       this.allSummaries.set(childId, child.getSummary());
+      const contextWindow = contextWindowForChild(model, request.activeModel);
+      if (contextWindow !== undefined) this.contextWindows.set(childId, contextWindow);
       this.spawnedCount++;
       try {
         await child.start();
@@ -269,6 +273,7 @@ export class SubagentManager {
         this.children.delete(childIdForCleanup);
         this.queues.delete(childIdForCleanup);
         this.allSummaries.delete(childIdForCleanup);
+        this.contextWindows.delete(childIdForCleanup);
       }
       throw err;
     }
@@ -364,6 +369,11 @@ export class SubagentManager {
     return [...out.values()];
   }
 
+  /** The parent's context window for a run, when the run inherited the active model. */
+  contextWindowForRun(childId: string): number | undefined {
+    return this.contextWindows.get(childId);
+  }
+
   async cancel(childId: string, reason?: string): Promise<ChildResult> {
     const child = this.children.get(childId);
     if (!child) {
@@ -395,6 +405,7 @@ export class SubagentManager {
     this.queues.clear();
     this.results.clear();
     this.allSummaries.clear();
+    this.contextWindows.clear();
   }
 
   private enqueue(event: ChildEvent): void {
