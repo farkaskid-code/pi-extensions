@@ -211,6 +211,10 @@ function eventDetails(runId: string, event: { type: string; result?: ChildResult
   const details: Record<string, unknown> = { runId, status: event.type };
   const result = event.result;
   if (result) {
+    if (result.model) details.model = result.model;
+    if (result.modelDisplayName) details.modelDisplayName = result.modelDisplayName;
+    if (result.profile) details.profile = result.profile;
+    if (result.thinking && (!result.profile || result.profile === "off")) details.thinking = result.thinking;
     details.turns = result.turns;
     details.toolCalls = result.toolCalls;
     details.touchedFiles = result.touchedFiles;
@@ -248,6 +252,22 @@ export default function (pi: ExtensionAPI) {
   async function refreshConfig(ctx: ExtensionContext): Promise<OrchestratorConfig> {
     config = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
     return config;
+  }
+
+  /** Human-readable model name for display: the active model's `name` or a
+   * registry lookup for explicit specs; falls back to the bare model id. */
+  function modelDisplayNameFor(resolved: string | undefined, ctx: ExtensionContext): string | undefined {
+    if (!resolved) return undefined;
+    const active = ctx.model;
+    if (active && (resolved === `${active.provider}/${active.id}` || resolved === active.id)) {
+      return active.name || undefined;
+    }
+    const slash = resolved.lastIndexOf("/");
+    if (slash > 0) {
+      const found = ctx.modelRegistry.find(resolved.slice(0, slash), resolved.slice(slash + 1));
+      if (found?.name) return found.name;
+    }
+    return slash >= 0 ? resolved.slice(slash + 1) || undefined : resolved;
   }
 
   function effectiveSerial(cfg: OrchestratorConfig): boolean {
@@ -345,10 +365,11 @@ export default function (pi: ExtensionAPI) {
         const m = getManager(ctx);
         const serial = effectiveSerial(cfg);
         const modelForProgress = resolveChildModel(cfg, childDefaults, params.model, ctx.model);
+        const modelDisplayName = modelDisplayNameFor(modelForProgress, ctx);
         const contextWindow = contextWindowForChild(modelForProgress, ctx.model);
         let lastUpdate = 0;
         const onProgress = onUpdate
-          ? (snap: Parameters<typeof formatProgressLine>[2], elapsedMs: number) => {
+          ? (snap: Parameters<typeof formatProgressLine>[4], elapsedMs: number, profile?: string) => {
               const now = Date.now();
               if (now - lastUpdate < 400) return;
               lastUpdate = now;
@@ -357,11 +378,14 @@ export default function (pi: ExtensionAPI) {
                   content: [
                     {
                       type: "text",
-                      text: formatProgressLine(modelForProgress, elapsedMs, snap),
+                      text: formatProgressLine(modelForProgress, modelDisplayName, profile, elapsedMs, snap),
                     },
                   ],
                   details: {
                     status: "running",
+                    ...(modelForProgress ? { model: modelForProgress } : {}),
+                    ...(modelDisplayName ? { modelDisplayName } : {}),
+                    ...(profile ? { profile } : {}),
                     turns: snap.turns,
                     toolCalls: snap.toolCalls,
                     inputTokens: snap.inputTokens,
@@ -387,6 +411,7 @@ export default function (pi: ExtensionAPI) {
             files: params.files,
             verify: params.verify,
             model: params.model,
+            modelDisplayName,
             thinking: isThinkingLevel(params.thinking) ? params.thinking : undefined,
             timeoutMs: params.timeoutMs,
             signal,
@@ -402,14 +427,26 @@ export default function (pi: ExtensionAPI) {
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
           }
-          return textResult(
-            formatManagerEvent({
-              type: "spawned",
-              childId: result.childId,
-              title: params.title,
-            }),
-            { runId: result.childId, status: "running" },
-          );
+          const spawnedLabel = result.modelDisplayName ?? modelDisplayNameFor(result.model, ctx);
+          const spawnedCalibration =
+            result.profile && result.profile !== "off"
+              ? ` · ${result.profile}`
+              : result.profile === "off"
+                ? ` · off${result.thinking ? ` · ${result.thinking}` : ""}`
+                : result.thinking
+                  ? ` · ${result.thinking}`
+                  : "";
+          const spawnedText = spawnedLabel
+            ? `Started run ${result.childId}${params.title ? ` "${params.title}"` : ""} (${spawnedLabel}${spawnedCalibration}).`
+            : `Started run ${result.childId}${params.title ? ` "${params.title}"` : ""}.`;
+          return textResult(spawnedText, {
+            runId: result.childId,
+            status: "running",
+            ...(result.model ? { model: result.model } : {}),
+            ...(spawnedLabel ? { modelDisplayName: spawnedLabel } : {}),
+            ...(result.profile ? { profile: result.profile } : {}),
+            ...(result.thinking && (!result.profile || result.profile === "off") ? { thinking: result.thinking } : {}),
+          });
         } catch (err) {
           return errorResult((err as Error).message, {
             status: "error",

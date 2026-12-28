@@ -45,6 +45,8 @@ export interface ChildAgentOptions {
   files?: string[];
   verify?: string;
   model?: string;
+  modelDisplayName?: string;
+  profile?: string;
   thinking?: ThinkingLevel;
   guidelines?: string;
   cwd: string;
@@ -53,7 +55,7 @@ export interface ChildAgentOptions {
   extensionPath: string;
   debugDir?: string;
   onEvent: (event: ChildEvent) => void;
-  onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
+  onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number, profile?: string) => void;
 }
 
 function isProcessExited(proc: ChildProcess): boolean {
@@ -104,7 +106,7 @@ export class ChildAgent {
   private cancelled = false;
   private finished = false;
   private lastProgressAt = 0;
-  private onProgress: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined;
+  private onProgress: ((snapshot: WorkerSnapshot, elapsedMs: number, profile?: string) => void) | undefined;
   private cancelTimer: NodeJS.Timeout | undefined;
   private debugOut: WriteStream | undefined;
   private debugErr: WriteStream | undefined;
@@ -370,7 +372,7 @@ export class ChildAgent {
     if (now - this.lastProgressAt < 400) return;
     this.lastProgressAt = now;
     try {
-      this.onProgress(this.stream.snapshot(), this.getElapsedMs());
+      this.onProgress(this.stream.snapshot(), this.getElapsedMs(), this.options.profile);
     } catch {
       // Progress callbacks must never break the child lifecycle.
     }
@@ -523,6 +525,8 @@ export class ChildAgent {
       childId: this.options.childId,
       title: this.options.title,
       model: this.options.model,
+      modelDisplayName: this.options.modelDisplayName,
+      profile: this.options.profile,
       thinking: this.options.thinking,
       status,
       exitCode,
@@ -543,6 +547,8 @@ export class ChildAgent {
       text,
       ...(error ? { error } : {}),
       ...(this.options.model ? { model: this.options.model } : {}),
+      ...(this.options.modelDisplayName ? { modelDisplayName: this.options.modelDisplayName } : {}),
+      ...(this.options.profile ? { profile: this.options.profile } : {}),
       ...(this.options.thinking ? { thinking: this.options.thinking } : {}),
       exitCode,
       turns: snap.turns,

@@ -240,7 +240,7 @@ describe("formatDelegateBrief", () => {
 				{ task: "Add tests", verify: "npm run test" },
 				{ model: "strata/qwen4", thinking: "high", touchedFiles: [] },
 			),
-		).toEqual(["worker: strata/qwen4 (high)", "task: Add tests", "verify: npm run test"]);
+		).toEqual(["worker: qwen4 · high", "task: Add tests", "verify: npm run test"]);
 	});
 
 	it("omits missing fields", () => {
@@ -361,10 +361,12 @@ describe("formatDelegateStats", () => {
 });
 
 describe("formatDelegateProgress", () => {
-	it("extracts the activity after the progress prefix", () => {
-		expect(formatDelegateProgress("delegate (qwen4, 12s · 3 tools): edit foo.ts")).toBe("edit foo.ts");
+	it("keeps the model/profile prefix and activity", () => {
+		expect(formatDelegateProgress("delegate (qwen4 · quick, 12s · 3 tools): edit foo.ts")).toBe(
+			"qwen4 · quick, 12s · 3 tools: edit foo.ts",
+		);
 		expect(formatDelegateProgress("delegate (qwen4): queued for worker slot (0s)…")).toBe(
-			"queued for worker slot (0s)…",
+			"qwen4: queued for worker slot (0s)…",
 		);
 	});
 

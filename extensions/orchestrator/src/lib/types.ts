@@ -25,6 +25,8 @@ export interface ChildResult {
   text: string;
   error?: string;
   model?: string;
+  modelDisplayName?: string;
+  profile?: string;
   thinking?: string;
   exitCode?: number | null;
   turns: number;

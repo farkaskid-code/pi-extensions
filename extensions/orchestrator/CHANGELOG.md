@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.0
+
+- `delegate` now shows the run's human-readable model name and calibration profile in the progress line, spawned reply, and terminal header (keyless, e.g. `Qwen 4 · quick`), omitting the thinking level when a profile applies. The name comes from `ctx.model.name` or a registry lookup, falling back to the bare model id.
+
 ## 0.15.0
 
 - Added session child defaults via `/orchestrator children <provider/model-id> [profile|off]` (and `children off`/`children status`): every run uses that model and its calibration profile unless a per-delegate `model` override wins. The parent resolves the profile from `calibration-profiles.json` and passes its guidelines and thinking level to the run; the run still loads only the orchestrator extension.

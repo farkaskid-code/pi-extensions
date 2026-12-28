@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- `delegate` expanded brief now shows the human-readable model name and profile (`worker: Qwen 4 · quick`), and the live progress line keeps the model/profile prefix (`Qwen 4 · quick, 12s · 3 tools: bash`) instead of only the activity.
+
 ## 0.11.0
 
 - Expanded `collect`/`reply`/`stop` results now append the stats line after the preview, so results over the 200-line expanded cap still show it at the bottom instead of dropping it.

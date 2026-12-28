@@ -179,7 +179,7 @@ describe("manager session child defaults", () => {
 
   it("applies session default model, profile thinking, and guidelines", async () => {
     const { manager, children } = makeManager();
-    await manager.spawn({
+    const spawned = await manager.spawn({
       task: "work",
       childDefaults: { model: "strata/qwen4", profile: "deep" },
       activeModel: { provider: "p", id: "m" },
@@ -188,6 +188,9 @@ describe("manager session child defaults", () => {
     expect(children[0].options.model).toBe("strata/qwen4");
     expect(children[0].options.thinking).toBe("high");
     expect(children[0].options.guidelines).toBe("Think carefully.");
+    expect(children[0].options.profile).toBe("deep");
+    expect(spawned.profile).toBe("deep");
+    expect(spawned.model).toBe("strata/qwen4");
   });
 
   it("per-delegate model override drops session guidelines", async () => {

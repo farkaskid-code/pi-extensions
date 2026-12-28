@@ -34,7 +34,7 @@ export interface ChildHandle {
   getPendingQuestions(): ChildQuestion[];
   getSummary(): ChildSummary;
   setProgressCallback?: (
-    callback: ((snapshot: WorkerSnapshot, elapsedMs: number) => void) | undefined,
+    callback: ((snapshot: WorkerSnapshot, elapsedMs: number, profile?: string) => void) | undefined,
   ) => void;
 }
 
@@ -58,18 +58,23 @@ export interface SpawnRequest {
   files?: string[];
   verify?: string;
   model?: string;
+  modelDisplayName?: string;
   thinking?: ThinkingLevel;
   timeoutMs?: number;
   signal?: AbortSignal;
   activeModel?: { provider?: string; id?: string; contextWindow?: number };
   parentThinking?: ThinkingLevel;
   childDefaults?: SessionChildDefaults;
-  onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
+  onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number, profile?: string) => void;
 }
 
 export interface SpawnResult {
   childId: string;
   event?: ManagerEvent;
+  model?: string;
+  modelDisplayName?: string;
+  profile?: string;
+  thinking?: string;
 }
 
 export interface AnswerResult {
@@ -189,6 +194,7 @@ export class SubagentManager {
       const model = resolveChildModel(config, request.childDefaults, request.model, request.activeModel);
       let thinking = resolveChildThinking(config, request.thinking, undefined, request.parentThinking);
       let guidelines: string | undefined;
+      let profileDisplay: string | undefined;
       if (request.childDefaults && this.options.resolveProfile && model === request.childDefaults.model) {
         const resolved = await this.options.resolveProfile(request.childDefaults.model, request.childDefaults.profile);
         if (resolved.missing) {
@@ -198,6 +204,7 @@ export class SubagentManager {
         }
         if (!request.thinking && resolved.thinkingLevel) thinking = resolved.thinkingLevel;
         guidelines = resolved.guidelines;
+        profileDisplay = resolved.profileName ?? (request.childDefaults.profile === null ? "off" : undefined);
       }
       const timeoutMs =
         request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs)
@@ -216,6 +223,8 @@ export class SubagentManager {
         files: request.files,
         verify: request.verify,
         model,
+        ...(request.modelDisplayName ? { modelDisplayName: request.modelDisplayName } : {}),
+        ...(profileDisplay ? { profile: profileDisplay } : {}),
         thinking,
         ...(guidelines ? { guidelines } : {}),
         cwd: this.options.cwd,
@@ -266,7 +275,7 @@ export class SubagentManager {
         child.setProgressCallback?.(request.onProgress);
         try {
           const event = await this.waitForEvent({ childId, signal: request.signal });
-          return { childId, event };
+          return { childId, event, model, modelDisplayName: request.modelDisplayName, profile: profileDisplay, thinking };
         } catch (err) {
           if (request.signal?.aborted) {
             await child.cancel("Spawn aborted").catch(() => {});
@@ -280,7 +289,7 @@ export class SubagentManager {
           child.setProgressCallback?.(undefined);
         }
       }
-      return { childId };
+      return { childId, model, modelDisplayName: request.modelDisplayName, profile: profileDisplay, thinking };
     } catch (err) {
       if (!childStarted && childIdForCleanup) {
         this.children.delete(childIdForCleanup);

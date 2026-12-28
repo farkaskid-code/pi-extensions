@@ -153,6 +153,8 @@ export function summarizeArgs(args: ToolArgs | undefined): string {
 /** The stats the `delegate` tool attaches to each result, plus its streamed updates. */
 export interface DelegateToolDetails {
 	model?: string;
+	modelDisplayName?: string;
+	profile?: string;
 	thinking?: string;
 	depth?: number;
 	status?: string;
@@ -199,6 +201,8 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 	const record = details as Record<string, unknown>;
 	const status = typeof record.status === "string" ? record.status : undefined;
 	const model = typeof record.model === "string" ? record.model : undefined;
+	const modelDisplayName = typeof record.modelDisplayName === "string" ? record.modelDisplayName : undefined;
+	const profile = typeof record.profile === "string" ? record.profile : undefined;
 	const turns = asNumber(record.turns);
 	const toolCalls = asNumber(record.toolCalls);
 	const inputTokens = asNumber(record.inputTokens);
@@ -230,6 +234,8 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 	const elapsedMs = asNumber(record.elapsedMs);
 	return {
 		model,
+		modelDisplayName,
+		profile,
 		thinking,
 		depth,
 		status,
@@ -297,10 +303,13 @@ export function formatDelegateBrief(
 ): string[] {
 	const lines: string[] = [];
 	if (details?.model) {
-		const modelText = details.thinking
-			? `${details.model} (${details.thinking})`
-			: details.model;
-		lines.push(`worker: ${modelText}`);
+		const display = details.modelDisplayName || shortModelId(details.model);
+		const calibration = details.profile && details.profile !== "off"
+			? details.profile
+			: details.profile === "off" && details.thinking
+				? `off · ${details.thinking}`
+			: details.thinking ?? "";
+		lines.push(`worker: ${display}${calibration ? ` · ${calibration}` : ""}`);
 	}
 	if (!args || typeof args !== "object") return lines;
 	const task = argString(args, "task");
@@ -491,6 +500,8 @@ export function formatDelegateProgress(text: string): string {
 	const marker = line.indexOf("): ");
 	if (marker >= 0) {
 		const activity = line.slice(marker + 3).trim();
+		const open = line.indexOf("(");
+		if (activity && open >= 0) return `${line.slice(open + 1, marker)}: ${activity}`;
 		if (activity) return activity;
 	}
 	return firstLine(text);

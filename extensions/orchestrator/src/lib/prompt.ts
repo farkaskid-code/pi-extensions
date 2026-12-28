@@ -168,23 +168,28 @@ function shortModelName(model: string | undefined): string {
 /** One-line progress update streamed via `onUpdate` while a child runs. */
 export function formatProgressLine(
   model: string | undefined,
+  modelDisplayName: string | undefined,
+  profile: string | undefined,
   elapsedMs: number,
   snap: WorkerSnapshot,
 ): string {
-  const label = shortModelName(model);
+  const label = modelDisplayName ?? shortModelName(model);
+  const profilePart = profile ? ` · ${profile}` : "";
   const secs = Math.max(0, Math.round(elapsedMs / 1000));
   const activity = snap.lastTool ? `: ${snap.lastTool}` : ": starting…";
   const stats =
     snap.toolCalls > 0
       ? ` · ${snap.toolCalls} tool${snap.toolCalls === 1 ? "" : "s"}`
       : "";
-  return `run (${label}, ${secs}s${stats})${activity}`;
+  return `run (${label}${profilePart}, ${secs}s${stats})${activity}`;
 }
 
 export interface ChildOutcomeFormat {
   childId: string;
   title?: string;
   model?: string;
+  modelDisplayName?: string;
+  profile?: string;
   thinking?: string;
   status: ChildStatus;
   exitCode?: number | null;
@@ -195,13 +200,19 @@ export interface ChildOutcomeFormat {
 
 /** Format a child's final result returned to its parent. */
 export function formatRunResult(outcome: ChildOutcomeFormat): string {
-  const label = outcome.model ?? "default";
+  const label = outcome.modelDisplayName ?? shortModelName(outcome.model) ?? "default";
   const secs = (outcome.elapsedMs / 1000).toFixed(1);
   const title = outcome.title ? ` "${outcome.title}"` : "";
+  const calibration =
+    outcome.profile && outcome.profile !== "off"
+      ? outcome.profile
+      : outcome.profile === "off"
+        ? `off · ${outcome.thinking ?? "default"}`
+        : outcome.thinking ?? "default";
   const metaParts = [
     `run=${outcome.childId}${title}`,
-    `model=${label}`,
-    `thinking=${outcome.thinking ?? "default"}`,
+    label,
+    calibration,
     `status=${outcome.status}`,
     `time=${secs}s`,
     `turns=${outcome.snap.turns}`,

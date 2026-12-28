@@ -7,6 +7,7 @@ import {
   buildReplyGuidelines,
   buildWorkerSystemPromptSection,
   formatManagerEvent,
+  formatProgressLine,
   formatRunList,
   formatRunResult,
 } from "../extensions/orchestrator/src/lib/prompt.ts";
@@ -126,10 +127,46 @@ describe("formatting", () => {
       snap: snapshot({ finalText: "x".repeat(20000) }),
     });
     expect(text).toContain("run=s1 \"fix tests\"");
-    expect(text).toContain("model=local/qwen");
+    expect(text).toContain("qwen · high");
     expect(text).toContain("status=completed");
     expect(text).toContain("Touched files: src/a.ts");
     expect(text).toContain("[truncated]");
+  });
+
+  it("shows the human-readable model name and profile, dropping thinking when a profile applies", () => {
+    const text = formatRunResult({
+      childId: "s1",
+      model: "strata/qwen4",
+      modelDisplayName: "Qwen 4",
+      profile: "quick",
+      thinking: "low",
+      status: "completed",
+      elapsedMs: 12000,
+      snap: snapshot({ finalText: "done" }),
+    });
+    expect(text).toContain("[run: run=s1 · Qwen 4 · quick · status=completed");
+    expect(text).not.toContain("low");
+
+    const off = formatRunResult({
+      childId: "s2",
+      model: "strata/qwen4",
+      modelDisplayName: "Qwen 4",
+      profile: "off",
+      thinking: "low",
+      status: "completed",
+      elapsedMs: 12000,
+      snap: snapshot({ finalText: "done" }),
+    });
+    expect(off).toContain("[run: run=s2 · Qwen 4 · off · low · status=completed");
+  });
+
+  it("formats progress with the display name and profile", () => {
+    expect(formatProgressLine("strata/qwen4", "Qwen 4", "quick", 12000, snapshot())).toBe(
+      "run (Qwen 4 · quick, 12s · 3 tools): edit src/a.ts",
+    );
+    expect(formatProgressLine("strata/qwen4", undefined, undefined, 12000, snapshot())).toBe(
+      "run (qwen4, 12s · 3 tools): edit src/a.ts",
+    );
   });
 
   it("preserves run reports up to the raised summary limit", () => {
