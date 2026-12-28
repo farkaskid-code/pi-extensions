@@ -15,6 +15,7 @@ import {
 	countLines,
 	diffFromDetails,
 	firstLine,
+	formatDelegateActivity,
 	formatDelegateBrief,
 	formatDelegateProgress,
 	formatDelegateStats,
@@ -430,7 +431,8 @@ export function buildToolOutput(
 				);
 			}
 			if (options.isPartial) {
-				const progress = formatDelegateProgress(text);
+				// Expanded view already shows model/profile in `worker:`; `now:` is activity only.
+				const progress = formatDelegateActivity(text);
 				const stats = formatDelegateStats(details);
 				if (progress || stats || touched.length > 0) {
 					if (expandedLines.length > 0) expandedLines.push(theme.fg("dim", "───"));

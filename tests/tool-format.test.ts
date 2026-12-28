@@ -8,6 +8,7 @@ import {
 	diffFromDetails,
 	firstLine,
 	formatDelegateBrief,
+	formatDelegateActivity,
 	formatDelegateProgress,
 	formatDelegateStats,
 	formatRunHeader,
@@ -362,12 +363,17 @@ describe("formatDelegateStats", () => {
 
 describe("formatDelegateProgress", () => {
 	it("keeps the model/profile prefix and activity", () => {
-		expect(formatDelegateProgress("delegate (qwen4 · quick, 12s · 3 tools): edit foo.ts")).toBe(
-			"qwen4 · quick, 12s · 3 tools: edit foo.ts",
+		expect(formatDelegateProgress("delegate (Qwen 4 · quick, 12s): edit foo.ts")).toBe(
+			"Qwen 4 · quick, 12s: edit foo.ts",
 		);
 		expect(formatDelegateProgress("delegate (qwen4): queued for worker slot (0s)…")).toBe(
 			"qwen4: queued for worker slot (0s)…",
 		);
+	});
+
+	it("extracts activity only for the expanded `now:` line", () => {
+		expect(formatDelegateActivity("delegate (Qwen 4 · quick, 12s): edit foo.ts")).toBe("edit foo.ts");
+		expect(formatDelegateActivity("starting…\nsecond")).toBe("starting…");
 	});
 
 	it("falls back to the first line when there is no prefix", () => {

@@ -162,10 +162,10 @@ describe("formatting", () => {
 
   it("formats progress with the display name and profile", () => {
     expect(formatProgressLine("strata/qwen4", "Qwen 4", "quick", 12000, snapshot())).toBe(
-      "run (Qwen 4 · quick, 12s · 3 tools): edit src/a.ts",
+      "run (Qwen 4 · quick, 12s): edit src/a.ts",
     );
     expect(formatProgressLine("strata/qwen4", undefined, undefined, 12000, snapshot())).toBe(
-      "run (qwen4, 12s · 3 tools): edit src/a.ts",
+      "run (qwen4, 12s): edit src/a.ts",
     );
   });
 

@@ -177,11 +177,8 @@ export function formatProgressLine(
   const profilePart = profile ? ` · ${profile}` : "";
   const secs = Math.max(0, Math.round(elapsedMs / 1000));
   const activity = snap.lastTool ? `: ${snap.lastTool}` : ": starting…";
-  const stats =
-    snap.toolCalls > 0
-      ? ` · ${snap.toolCalls} tool${snap.toolCalls === 1 ? "" : "s"}`
-      : "";
-  return `run (${label}${profilePart}, ${secs}s${stats})${activity}`;
+  // Tool count is shown in the status row, not the progress line.
+  return `run (${label}${profilePart}, ${secs}s)${activity}`;
 }
 
 export interface ChildOutcomeFormat {

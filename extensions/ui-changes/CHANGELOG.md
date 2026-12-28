@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0
+
+- `delegate` progress lines no longer repeat the tool count (already in the status row), and the expanded `now:` line shows only the current activity, since `worker:` already carries the model and profile.
+
 ## 0.12.0
 
 - `delegate` expanded brief now shows the human-readable model name and profile (`worker: Qwen 4 · quick`), and the live progress line keeps the model/profile prefix (`Qwen 4 · quick, 12s · 3 tools: bash`) instead of only the activity.

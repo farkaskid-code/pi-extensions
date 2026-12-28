@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.0
+
+- Progress lines no longer include the tool count (`run (Qwen 4 · quick, 12s): bash`); the status row already shows it.
+
 ## 0.16.0
 
 - `delegate` now shows the run's human-readable model name and calibration profile in the progress line, spawned reply, and terminal header (keyless, e.g. `Qwen 4 · quick`), omitting the thinking level when a profile applies. The name comes from `ctx.model.name` or a registry lookup, falling back to the bare model id.

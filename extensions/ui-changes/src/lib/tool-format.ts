@@ -494,7 +494,17 @@ export function runStatus(toolName: string, details: RunDetails | undefined, dur
 	return { label: `✓${parts ? ` ${parts}` : ""}`, kind: "success" };
 }
 
-/** The live activity a streamed progress line carries after its `(model, 12s · 3 tools)` prefix. */
+/** The live activity a streamed progress line carries after its `(model, 12s)` prefix. */
+export function formatDelegateActivity(text: string): string {
+	const line = sanitizeLine(text);
+	const marker = line.indexOf("): ");
+	if (marker >= 0) {
+		const activity = line.slice(marker + 3).trim();
+		if (activity) return activity;
+	}
+	return firstLine(text);
+}
+
 export function formatDelegateProgress(text: string): string {
 	const line = sanitizeLine(text);
 	const marker = line.indexOf("): ");
