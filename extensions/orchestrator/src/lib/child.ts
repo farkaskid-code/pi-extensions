@@ -546,6 +546,7 @@ export class ChildAgent {
       inputTokens: snap.inputTokens,
       outputTokens: snap.outputTokens,
       reasoningTokens: snap.reasoningTokens,
+      contextTokens: snap.contextTokens,
       elapsedMs,
     };
     this.debugEvent({

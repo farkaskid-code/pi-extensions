@@ -206,6 +206,7 @@ function eventDetails(runId: string, event: { type: string; result?: ChildResult
     details.inputTokens = result.inputTokens;
     details.outputTokens = result.outputTokens;
     details.reasoningTokens = result.reasoningTokens;
+    details.contextTokens = result.contextTokens;
     details.elapsedMs = result.elapsedMs;
   }
   return details;
@@ -344,6 +345,7 @@ export default function (pi: ExtensionAPI) {
                     inputTokens: snap.inputTokens,
                     outputTokens: snap.outputTokens,
                     reasoningTokens: snap.reasoningTokens,
+                    contextTokens: snap.contextTokens,
                   },
                 });
               } catch {

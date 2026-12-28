@@ -16,6 +16,8 @@ export interface WorkerSnapshot {
   inputTokens: number;
   outputTokens: number;
   reasoningTokens: number;
+  /** Prompt size of the most recent turn (input + cacheRead + cacheWrite), i.e. current context usage. */
+  contextTokens: number;
   finalText: string;
   errorMessage?: string;
 }
@@ -45,6 +47,7 @@ export class WorkerEventStream {
   private inputTokens = 0;
   private outputTokens = 0;
   private reasoningTokens = 0;
+  private contextTokens = 0;
   private finalText = "";
   private errorMessage: string | undefined;
 
@@ -127,6 +130,7 @@ export class WorkerEventStream {
         this.inputTokens += inp;
         this.outputTokens += out;
         this.reasoningTokens += reas;
+        this.contextTokens = inp;
       }
 
       if (typeof msg.errorMessage === "string" && msg.errorMessage.trim()) {
@@ -174,6 +178,7 @@ export class WorkerEventStream {
       inputTokens: this.inputTokens,
       outputTokens: this.outputTokens,
       reasoningTokens: this.reasoningTokens,
+      contextTokens: this.contextTokens,
       finalText: this.finalText,
       errorMessage: this.errorMessage,
     };

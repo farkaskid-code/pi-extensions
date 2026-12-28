@@ -21,6 +21,7 @@ function snapshot(overrides: Partial<WorkerSnapshot> = {}): WorkerSnapshot {
     inputTokens: 100,
     outputTokens: 50,
     reasoningTokens: 10,
+    contextTokens: 100,
     finalText: "## Summary\nDone.",
     ...overrides,
   };

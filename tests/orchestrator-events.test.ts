@@ -3,6 +3,32 @@ import { WorkerEventStream } from "../extensions/orchestrator/src/lib/events.ts"
 import { MAX_TOUCHED_FILES } from "../extensions/orchestrator/src/lib/limits.ts";
 
 describe("orchestrator WorkerEventStream", () => {
+  it("tracks contextTokens as the most recent prompt size (input + cacheRead + cacheWrite)", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 1000, cacheRead: 2000, cacheWrite: 500, output: 100, reasoning: 10 },
+          content: [{ type: "text", text: "First." }],
+        },
+      }) + "\n",
+    );
+    expect(stream.snapshot().contextTokens).toBe(3500);
+    stream.feed(
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 1200, cacheRead: 800, output: 50 },
+          content: [{ type: "text", text: "Second." }],
+        },
+      }) + "\n",
+    );
+    expect(stream.snapshot().contextTokens).toBe(2000);
+  });
+
   it("preserves long bash commands in lastTool without clipping", () => {
     const stream = new WorkerEventStream();
     const command = "npm run test -- tests/orchestrator-events.test.ts --reporter verbose && npm run check";

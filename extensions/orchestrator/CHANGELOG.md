@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- Run results and progress updates now carry `contextTokens` (the most recent turn's prompt size: input + cacheRead + cacheWrite), so the expanded stats line can show current context usage.
+
 ## 0.10.0
 
 - `delegate`, `collect`, `reply`, and `stop` result details now include the run's `turns`, `toolCalls`, `touchedFiles`, `inputTokens`, `outputTokens`, `reasoningTokens`, and `elapsedMs` (when the event carries a result), and `ChildResult` exposes `reasoningTokens`.

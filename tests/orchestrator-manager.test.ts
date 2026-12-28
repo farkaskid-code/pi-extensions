@@ -133,6 +133,7 @@ class FakeChild implements ChildHandle {
       inputTokens: 10,
       outputTokens: 5,
       reasoningTokens: 0,
+      contextTokens: 10,
       elapsedMs: 1000,
     };
   }

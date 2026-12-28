@@ -33,6 +33,7 @@ export interface ChildResult {
   inputTokens: number;
   outputTokens: number;
   reasoningTokens: number;
+  contextTokens: number;
   elapsedMs: number;
 }
 

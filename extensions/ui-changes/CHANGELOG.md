@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- The expanded stats line now includes the run's current context size (`12k ctx`), sourced from `details.contextTokens`.
+
 ## 0.6.0
 
 - Orchestrator tool statuses now include the run's tool-call count (`3 tools · 12s`, `✓ 3 tools · 1m5s`) and fall back to `details.elapsedMs` when no duration is supplied.
