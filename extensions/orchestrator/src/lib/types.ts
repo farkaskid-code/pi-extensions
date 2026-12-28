@@ -32,6 +32,14 @@ export interface ChildResult {
   touchedFiles: string[];
   inputTokens: number;
   outputTokens: number;
+  reasoningTokens: number;
+  contextTokens: number;
+  compactions: number;
+  lastCompaction?: {
+    reason?: string;
+    tokensBefore?: number;
+    tokensAfter?: number;
+  };
   elapsedMs: number;
 }
 

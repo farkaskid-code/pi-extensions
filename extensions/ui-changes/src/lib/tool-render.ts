@@ -17,15 +17,21 @@ import {
 	firstLine,
 	formatDelegateBrief,
 	formatDelegateProgress,
+	formatDelegateStats,
+	formatRunHeader,
 	formatReadRange,
 	formatToolTime,
 	getText,
 	parseDelegateDetails,
+	parseRunDetails,
 	replaceTabs,
 	shortPath,
 	stripBashStatus,
 	stripDelegateMeta,
+	stripRunHeader,
 	summarizeArgs,
+	touchedFilesFromText,
+	runStatus,
 	totalLines,
 	type ToolArgs,
 	type ToolResult,
@@ -128,6 +134,13 @@ export function buildToolHeader(toolName: string, args: ToolArgs | undefined, th
 				theme.fg("dim", firstLine(argString(args, "task")) || "…")
 			);
 		}
+		case "collect":
+		case "reply":
+		case "stop":
+		case "ask":
+		case "ask_user":
+		case "list":
+			return indent + theme.fg("mdCode", formatRunHeader(toolName, args));
 		case "lsp": {
 			const action = argString(args, "action");
 			const path = shortPath(argString(args, "path"));
@@ -145,6 +158,20 @@ export function buildToolHeader(toolName: string, args: ToolArgs | undefined, th
 	}
 }
 
+const ORCHESTRATOR_TOOL_NAMES = new Set(["collect", "reply", "list", "stop", "ask", "ask_user"]);
+
+function runStatusText(toolName: string, result: ToolResult, options: ToolRenderResultOptions, theme: Theme, context: CompactToolContext): string | undefined {
+	const run = parseRunDetails(result.details);
+	if (!run) return undefined;
+	const status = runStatus(toolName, run, context.durationMs, options.isPartial);
+	switch (status.kind) {
+		case "error": return theme.fg("error", status.label);
+		case "warning": return theme.fg("warning", status.label);
+		case "dim": return theme.fg("dim", status.label);
+		case "success": return theme.fg("success", status.label);
+	}
+}
+
 export function buildToolStatus(
 	toolName: string,
 	result: ToolResult,
@@ -153,6 +180,15 @@ export function buildToolStatus(
 	context: CompactToolContext,
 	text = getText(result),
 ): string {
+	// Orchestrator `delegate` carries {runId, status}, unlike the delegate extension's stats;
+	// render it with the orchestrator status mapping, not the delegate one.
+	if (toolName === "delegate" && parseRunDetails(result.details)?.runId !== undefined) {
+		return runStatusText(toolName, result, options, theme, context) ?? theme.fg("dim", "…");
+	}
+	if (ORCHESTRATOR_TOOL_NAMES.has(toolName)) {
+		const orchestrator = runStatusText(toolName, result, options, theme, context);
+		if (orchestrator) return orchestrator;
+	}
 	if (toolName === "delegate") {
 		const details = parseDelegateDetails(result.details);
 		const tools =
@@ -260,10 +296,7 @@ export function buildToolOutput(
 				true,
 				expandHint,
 				"start",
-				(line, index) => {
-					const clean = replaceTabs(line).replace(/\s+$/, "");
-					return index === 0 ? theme.fg("error", clean) : theme.fg("toolOutput", clean);
-				},
+				(line) => theme.fg("error", replaceTabs(line).replace(/\s+$/, "")),
 			);
 			if (isShell) {
 				const command = stripAnsi(argString(context.args, "command"));
@@ -271,6 +304,7 @@ export function buildToolOutput(
 					const prompt = toolName === "powershell" ? "PS>" : "$";
 					const container = new Container();
 					container.addChild(commandLine(prompt, command));
+					container.addChild(output([""]));
 					container.addChild(output(preview));
 					return container;
 				}
@@ -299,6 +333,7 @@ export function buildToolOutput(
 					const prompt = toolName === "powershell" ? "PS>" : "$";
 					const container = new Container();
 					container.addChild(commandLine(prompt, command));
+					container.addChild(output([""]));
 					container.addChild(output(preview));
 					return container;
 				}
@@ -363,9 +398,9 @@ export function buildToolOutput(
 		}
 		case "delegate": {
 			const details = parseDelegateDetails(result.details);
-			const touched = details?.touchedFiles.length
-				? ["touched: " + details.touchedFiles.join(", ")]
-				: [];
+			// Orchestrator delegate results carry touched files only in the text, not in details.
+			const touchedFiles = details?.touchedFiles.length ? details.touchedFiles : touchedFilesFromText(text);
+			const touched = touchedFiles.length ? ["touched: " + touchedFiles.join(", ")] : [];
 
 			if (!options.expanded) {
 				if (options.isPartial) {
@@ -396,29 +431,36 @@ export function buildToolOutput(
 			}
 			if (options.isPartial) {
 				const progress = formatDelegateProgress(text);
-				if (progress || touched.length > 0) {
-					if (expandedLines.length > 0) expandedLines.push("");
+				const stats = formatDelegateStats(details);
+				if (progress || stats || touched.length > 0) {
+					if (expandedLines.length > 0) expandedLines.push(theme.fg("dim", "───"));
 					if (progress) expandedLines.push(theme.fg("dim", "now:") + " " + styleOutput(progress));
+					if (stats) expandedLines.push(theme.fg("dim", stats));
 					for (const line of touched) expandedLines.push(theme.fg("dim", line));
 				}
 				return new CompactOutput(theme, expandedLines, indent, 0, true);
 			}
 
+			const stats = formatDelegateStats(details);
 			const bodyLines = stripDelegateMeta(text);
 			const resultLines = [...touched, ...(bodyLines.length > 0 ? bodyLines : rawLines)];
 			const styledResult = previewLines(theme, resultLines, true, expandHint, "start", (line) =>
 				line.startsWith("touched: ") ? theme.fg("dim", line) : styleOutput(line),
 			);
-			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push("");
+			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push(theme.fg("dim", "───"));
 			expandedLines.push(...styledResult);
+			if (stats && expandedLines.length > 0) expandedLines.push("");
+			if (stats) expandedLines.push(theme.fg("dim", stats));
 			return new CompactOutput(theme, expandedLines, indent, 0, true);
 		}
 		default: {
-			return output(
-				previewLines(theme, rawLines, options.expanded, expandHint, "start", (line) =>
-					styleOutput(line),
-				),
-			);
+			const isOrchestrator = ORCHESTRATOR_TOOL_NAMES.has(toolName);
+			const lines = isOrchestrator ? stripRunHeader(rawLines) : rawLines;
+			const stats = options.expanded && isOrchestrator ? formatDelegateStats(parseRunDetails(result.details)) : undefined;
+			const preview = previewLines(theme, lines, options.expanded, expandHint, "start", (line) => styleOutput(line));
+			// Append stats after the preview so a >200-line result still shows them at the bottom.
+			if (stats) preview.push(theme.fg("dim", stats));
+			return output(preview);
 		}
 	}
 }
@@ -491,8 +533,8 @@ export function createCompactRenderers(toolName: string): ToolRenderers {
 			const status = buildToolStatus(toolName, result, options, theme, context, text);
 			state.header?.setRight(status);
 			setBashHeader();
-			// Align the output under the header's label rather than under its status.
-			const reserve = state.header?.rightWidth() ?? 0;
+			// Expanded bodies use the full terminal width (reserve 0); collapsed previews align under the header's label.
+			const reserve = options.expanded ? 0 : (state.header?.rightWidth() ?? 0);
 			const component = buildToolOutput(toolName, result, options, theme, context, indent, text, reserve);
 			state.cache = {
 				content: result.content,

@@ -8,6 +8,7 @@ import {
   mergeOrchestratorConfig,
   normalizeConfigPatch,
   parseSerialEnv,
+  contextWindowForChild,
   resolveModel,
   resolveModelForChild,
   resolveThinkingForChild,
@@ -158,6 +159,15 @@ describe("serial, model, and thinking resolution", () => {
         id: "m",
       }),
     ).toBe("p/m");
+  });
+
+  it("contextWindowForChild only returns the window for the inherited model", () => {
+    const active = { provider: "p", id: "m", contextWindow: 200000 };
+    expect(contextWindowForChild("p/m", active)).toBe(200000);
+    expect(contextWindowForChild("m", active)).toBe(200000);
+    expect(contextWindowForChild("other/model", active)).toBeUndefined();
+    expect(contextWindowForChild(undefined, active)).toBeUndefined();
+    expect(contextWindowForChild("p/m", { provider: "p", id: "m", contextWindow: 0 })).toBeUndefined();
   });
 
   it("honors explicit thinking override, then configured thinking", () => {

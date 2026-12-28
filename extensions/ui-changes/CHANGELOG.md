@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.11.0
+
+- Expanded `collect`/`reply`/`stop` results now append the stats line after the preview, so results over the 200-line expanded cap still show it at the bottom instead of dropping it.
+
+## 0.10.0
+
+- Expanded tool output uses full terminal width (`reserve = 0`), keeps blank lines, and separates the command/brief from the output with a blank line (bash) or a `───` rule (delegate, like `read`). Content stays in `toolOutput`; error bodies are fully red. Collapsed previews are unchanged.
+
+## 0.9.0
+
+- The expanded stats line now includes compaction information when a run compacted: `compacted ×1 · 45k → 12k` (count, plus the last compaction's before/after token sizes when known).
+
+## 0.8.0
+
+- When `details.contextWindow` is known, the expanded stats line shows context usage as a percentage (`35% ctx`) instead of the raw token count; the raw form remains the fallback.
+
+## 0.7.0
+
+- The expanded stats line now includes the run's current context size (`12k ctx`), sourced from `details.contextTokens`.
+
+## 0.6.0
+
+- Orchestrator tool statuses now include the run's tool-call count (`3 tools · 12s`, `✓ 3 tools · 1m5s`) and fall back to `details.elapsedMs` when no duration is supplied.
+- Expanded `collect`/`reply`/`stop` results show the same turns/tokens stats line as `delegate`.
+
+## 0.5.0
+
+- Delegate expanded views (running and finished) now show a stats line with turns and token counts (input/output/reasoning), sourced from the delegate/orchestrator progress and result details. Elapsed time and tool count stay in the right-hand status only.
+
+## 0.4.0
+
+- Compact rendering for orchestrator tools: `collect`/`reply`/`stop` headers show the runId, `ask`/`ask_user` show the question's first line, `list` is bare. Statuses are status-aware instead of generic `✓`: partial shows elapsed only, `question`/`needs_answer` warn, `failed`/`timeout`/`error` are errors, `completed`/`answered` check, and `list` shows the run count. Orchestrator `delegate` results (identified by `runId` details) strip the `[run: …]` meta header and surface touched files from the text; question results drop the `[run … · status=…]` header line.
+
 ## 0.3.0 - 2026-12-26
 
 - Status row shows the active calibration profile inline after the model name

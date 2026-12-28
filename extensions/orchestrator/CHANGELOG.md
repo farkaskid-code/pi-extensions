@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.14.0
+
+- `collect`/`reply`/`stop` now forward `contextWindow` (recorded per run at spawn, inherited-model only), so their expanded stats show context usage as a percentage like `delegate` instead of the raw-token fallback.
+- Compaction tracking now counts only explicit `aborted: false` endings, and a tokenless successful compaction clears the previous `lastCompaction` instead of leaving its token sizes attached to the new count.
+
+## 0.13.0
+
+- Worker streams now track successful `compaction_end` events (count plus the last compaction's `tokensBefore`/`estimatedTokensAfter`), forwarded through run details so the expanded stats line can show compaction.
+
+## 0.12.0
+
+- `delegate` progress and finished details now also carry `contextWindow` when the run inherits the parent's active model, so the expanded stats line can show context usage as a percentage. Explicit model overrides keep the raw-token fallback.
+
+## 0.11.0
+
+- Run results and progress updates now carry `contextTokens` (the most recent turn's prompt size: input + cacheRead + cacheWrite), so the expanded stats line can show current context usage.
+
+## 0.10.0
+
+- `delegate`, `collect`, `reply`, and `stop` result details now include the run's `turns`, `toolCalls`, `touchedFiles`, `inputTokens`, `outputTokens`, `reasoningTokens`, and `elapsedMs` (when the event carries a result), and `ChildResult` exposes `reasoningTokens`.
+
+## 0.9.0
+
+- Progress updates now carry the run's full current command (previously clipped to 48 characters) and include turns, tool calls, and input/output/reasoning token counts, so the expanded delegate view can show a turns/tokens stats line.
+
 ## 0.8.0
 
 - Renamed the public tools to short verb-first names and unified the vocabulary on **run**: `spawn_subagent` → `delegate`, `wait_subagent` → `collect`, `answer_subagent` → `reply`, `list_subagents` → `list`, `cancel_subagent` → `stop`, and `ask_parent` → `ask`. The `childId` parameter/details became `runId`.

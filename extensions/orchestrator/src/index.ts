@@ -30,6 +30,7 @@ import {
   THINKING_LEVELS,
   isThinkingLevel,
   parseSerialEnv,
+  contextWindowForChild,
   resolveModelForChild,
   type OrchestratorConfig,
 } from "./lib/config.ts";
@@ -42,6 +43,7 @@ import {
   ENV_TOKEN,
 } from "./lib/limits.ts";
 import { SubagentManager } from "./lib/manager.ts";
+import type { ChildResult } from "./lib/types.ts";
 import {
   DOCS_DISABLED_PLACEHOLDER,
   buildDelegateGuidelines,
@@ -194,6 +196,26 @@ function eventIsError(event: { type: string }): boolean {
   return event.type === "failed" || event.type === "timeout";
 }
 
+/** Tool result details for a run event, including metrics when the event carries a result. */
+function eventDetails(runId: string, event: { type: string; result?: ChildResult }, contextWindow?: number): Record<string, unknown> {
+  const details: Record<string, unknown> = { runId, status: event.type };
+  const result = event.result;
+  if (result) {
+    details.turns = result.turns;
+    details.toolCalls = result.toolCalls;
+    details.touchedFiles = result.touchedFiles;
+    details.inputTokens = result.inputTokens;
+    details.outputTokens = result.outputTokens;
+    details.reasoningTokens = result.reasoningTokens;
+    details.contextTokens = result.contextTokens;
+    details.compactions = result.compactions;
+    if (result.lastCompaction) details.lastCompaction = result.lastCompaction;
+    if (contextWindow) details.contextWindow = contextWindow;
+    details.elapsedMs = result.elapsedMs;
+  }
+  return details;
+}
+
 export default function (pi: ExtensionAPI) {
   const isChild = process.env[ENV_ROLE] === "worker";
 
@@ -306,6 +328,7 @@ export default function (pi: ExtensionAPI) {
         const m = getManager(ctx);
         const serial = effectiveSerial(cfg);
         const modelForProgress = resolveModelForChild(cfg, params.model, ctx.model);
+        const contextWindow = contextWindowForChild(modelForProgress, ctx.model);
         let lastUpdate = 0;
         const onProgress = onUpdate
           ? (snap: Parameters<typeof formatProgressLine>[2], elapsedMs: number) => {
@@ -320,7 +343,18 @@ export default function (pi: ExtensionAPI) {
                       text: formatProgressLine(modelForProgress, elapsedMs, snap),
                     },
                   ],
-                  details: { status: "running" },
+                  details: {
+                    status: "running",
+                    turns: snap.turns,
+                    toolCalls: snap.toolCalls,
+                    inputTokens: snap.inputTokens,
+                    outputTokens: snap.outputTokens,
+                    reasoningTokens: snap.reasoningTokens,
+                    contextTokens: snap.contextTokens,
+                    compactions: snap.compactions,
+                    ...(snap.lastCompaction ? { lastCompaction: snap.lastCompaction } : {}),
+                    ...(contextWindow ? { contextWindow } : {}),
+                  },
                 });
               } catch {
                 // Ignore stale progress updates.
@@ -345,10 +379,7 @@ export default function (pi: ExtensionAPI) {
           });
 
           if (result.event) {
-            const details = {
-              runId: result.childId,
-              status: result.event.type,
-            };
+            const details = eventDetails(result.childId, result.event, contextWindow);
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
@@ -403,10 +434,8 @@ export default function (pi: ExtensionAPI) {
             timeoutMs: params.timeoutMs,
             signal,
           });
-          const details = {
-            status: event.type,
-            ...(params.runId ? { runId: params.runId } : {}),
-          };
+          const runId = params.runId ?? ("childId" in event ? event.childId : undefined);
+          const details = runId ? eventDetails(runId, event, m.contextWindowForRun(runId)) : { status: event.type };
           return eventIsError(event)
             ? errorResult(formatManagerEvent(event), details)
             : textResult(formatManagerEvent(event), details);
@@ -452,10 +481,7 @@ export default function (pi: ExtensionAPI) {
             signal,
           });
           if (result.event) {
-            const details = {
-              runId: params.runId,
-              status: result.event.type,
-            };
+            const details = eventDetails(params.runId, result.event, m.contextWindowForRun(params.runId));
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
@@ -505,11 +531,9 @@ export default function (pi: ExtensionAPI) {
       executionMode: "sequential",
       async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
         try {
-          const result = await getManager(ctx).cancel(params.runId, params.reason);
-          return textResult(result.text, {
-            runId: params.runId,
-            status: result.status,
-          });
+          const m = getManager(ctx);
+          const result = await m.cancel(params.runId, params.reason);
+          return textResult(result.text, eventDetails(params.runId, { type: result.status, result }, m.contextWindowForRun(params.runId)));
         } catch (err) {
           return errorResult((err as Error).message, {
             runId: params.runId,

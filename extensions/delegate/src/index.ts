@@ -79,6 +79,9 @@ interface DelegateDetails {
   toolCalls?: number;
   touchedFiles?: string[];
   elapsedMs?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
 }
 
 function terminateChild(proc: ChildProcess): void {
@@ -264,6 +267,9 @@ export default function (pi: ExtensionAPI) {
               toolCalls: snap.toolCalls,
               touchedFiles: snap.touchedFiles,
               elapsedMs: now - runStart,
+              inputTokens: snap.inputTokens,
+              outputTokens: snap.outputTokens,
+              reasoningTokens: snap.reasoningTokens,
             } satisfies DelegateDetails,
           });
         };
@@ -357,6 +363,9 @@ export default function (pi: ExtensionAPI) {
             toolCalls: snap.toolCalls,
             touchedFiles: snap.touchedFiles,
             elapsedMs,
+            inputTokens: snap.inputTokens,
+            outputTokens: snap.outputTokens,
+            reasoningTokens: snap.reasoningTokens,
           } satisfies DelegateDetails,
         };
       } finally {

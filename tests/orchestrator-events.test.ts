@@ -3,6 +3,85 @@ import { WorkerEventStream } from "../extensions/orchestrator/src/lib/events.ts"
 import { MAX_TOUCHED_FILES } from "../extensions/orchestrator/src/lib/limits.ts";
 
 describe("orchestrator WorkerEventStream", () => {
+  it("counts successful compactions and keeps the last compaction's token sizes", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      JSON.stringify({
+        type: "compaction_end",
+        reason: "threshold",
+        aborted: false,
+        result: { tokensBefore: 45000, estimatedTokensAfter: 12000 },
+      }) + "\n",
+    );
+    expect(stream.snapshot().compactions).toBe(1);
+    expect(stream.snapshot().lastCompaction).toEqual({
+      reason: "threshold",
+      tokensBefore: 45000,
+      tokensAfter: 12000,
+    });
+    stream.feed(
+      JSON.stringify({
+        type: "compaction_end",
+        reason: "overflow",
+        aborted: true,
+        result: { tokensBefore: 90000, estimatedTokensAfter: 30000 },
+      }) + "\n",
+    );
+    expect(stream.snapshot().compactions).toBe(1);
+    expect(stream.snapshot().lastCompaction).toEqual({
+      reason: "threshold",
+      tokensBefore: 45000,
+      tokensAfter: 12000,
+    });
+    // An unflagged compaction_end must not count as success.
+    stream.feed(
+      JSON.stringify({
+        type: "compaction_end",
+        reason: "unflagged",
+        result: { tokensBefore: 1000, estimatedTokensAfter: 500 },
+      }) + "\n",
+    );
+    expect(stream.snapshot().compactions).toBe(1);
+    // A tokenless success clears the previous compaction's token sizes.
+    stream.feed(JSON.stringify({ type: "compaction_end", reason: "manual", aborted: false }) + "\n");
+    expect(stream.snapshot().compactions).toBe(2);
+    expect(stream.snapshot().lastCompaction).toBeUndefined();
+  });
+
+  it("tracks contextTokens as the most recent prompt size (input + cacheRead + cacheWrite)", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 1000, cacheRead: 2000, cacheWrite: 500, output: 100, reasoning: 10 },
+          content: [{ type: "text", text: "First." }],
+        },
+      }) + "\n",
+    );
+    expect(stream.snapshot().contextTokens).toBe(3500);
+    stream.feed(
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          usage: { input: 1200, cacheRead: 800, output: 50 },
+          content: [{ type: "text", text: "Second." }],
+        },
+      }) + "\n",
+    );
+    expect(stream.snapshot().contextTokens).toBe(2000);
+  });
+
+  it("preserves long bash commands in lastTool without clipping", () => {
+    const stream = new WorkerEventStream();
+    const command = "npm run test -- tests/orchestrator-events.test.ts --reporter verbose && npm run check";
+    stream.feed(
+      JSON.stringify({ type: "tool_execution_start", toolName: "bash", args: { command } }) + "\n",
+    );
+    expect(stream.snapshot().lastTool).toBe(`bash: ${command}`);
+  });
   it("parses chunked JSONL events, tracks touched files, usage, and final text", () => {
     const stream = new WorkerEventStream();
     const lines = [

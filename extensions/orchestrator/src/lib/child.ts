@@ -545,6 +545,10 @@ export class ChildAgent {
       touchedFiles: snap.touchedFiles,
       inputTokens: snap.inputTokens,
       outputTokens: snap.outputTokens,
+      reasoningTokens: snap.reasoningTokens,
+      contextTokens: snap.contextTokens,
+      compactions: snap.compactions,
+      ...(snap.lastCompaction ? { lastCompaction: snap.lastCompaction } : {}),
       elapsedMs,
     };
     this.debugEvent({

@@ -2,7 +2,7 @@
 
 import { basename } from "node:path";
 import type { AgentToolResult, ToolExecutionStartEvent } from "@earendil-works/pi-coding-agent";
-import { formatDuration } from "./metrics.ts";
+import { formatDuration, formatTokens } from "./metrics.ts";
 import { sanitizeLine, stripAnsi, truncatePlain } from "./text.ts";
 
 export type ToolArgs = Record<string, unknown>;
@@ -21,6 +21,8 @@ export function formatTool(event: ToolExecutionStartEvent): string {
 	let detail = "";
 	if ((name === "bash" || name === "powershell") && command) detail = command;
 	else if (name === "delegate" && task) detail = firstLine(task);
+	else if ((name === "collect" || name === "reply" || name === "stop") && typeof args.runId === "string" && args.runId) detail = args.runId;
+	else if ((name === "ask" || name === "ask_user") && typeof args.question === "string" && args.question) detail = firstLine(args.question);
 	else if (name === "lsp" && action) detail = path ? `${action} ${basename(path)}` : action;
 	else if (path) detail = basename(path);
 	else if (pattern) detail = pattern;
@@ -158,6 +160,33 @@ export interface DelegateToolDetails {
 	toolCalls?: number;
 	touchedFiles: string[];
 	elapsedMs?: number;
+	inputTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
+	contextTokens?: number;
+	contextWindow?: number;
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
+}
+
+/** Compaction counts and last-compaction token sizes from a details record. */
+function parseCompaction(record: Record<string, unknown>): {
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
+} {
+	const compactions = asNumber(record.compactions);
+	const last = record.lastCompaction;
+	const tokensBefore =
+		last && typeof last === "object"
+			? asNumber((last as Record<string, unknown>).tokensBefore)
+			: undefined;
+	const tokensAfter =
+		last && typeof last === "object"
+			? asNumber((last as Record<string, unknown>).tokensAfter)
+			: undefined;
+	return { compactions, compactionTokensBefore: tokensBefore, compactionTokensAfter: tokensAfter };
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -172,16 +201,86 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 	const model = typeof record.model === "string" ? record.model : undefined;
 	const turns = asNumber(record.turns);
 	const toolCalls = asNumber(record.toolCalls);
+	const inputTokens = asNumber(record.inputTokens);
+	const outputTokens = asNumber(record.outputTokens);
+	const reasoningTokens = asNumber(record.reasoningTokens);
+	const contextTokens = asNumber(record.contextTokens);
+	const contextWindow = asNumber(record.contextWindow);
+	const compaction = parseCompaction(record);
 	const touchedFiles = Array.isArray(record.touchedFiles)
 		? record.touchedFiles.filter((file): file is string => typeof file === "string" && file.trim() !== "")
 		: [];
-	if (status === undefined && model === undefined && turns === undefined && toolCalls === undefined && touchedFiles.length === 0) {
+	if (
+		status === undefined &&
+		model === undefined &&
+		turns === undefined &&
+		toolCalls === undefined &&
+		inputTokens === undefined &&
+		outputTokens === undefined &&
+		reasoningTokens === undefined &&
+		contextTokens === undefined &&
+		contextWindow === undefined &&
+		compaction.compactions === undefined &&
+		touchedFiles.length === 0
+	) {
 		return undefined;
 	}
 	const thinking = typeof record.thinking === "string" ? record.thinking : undefined;
 	const depth = asNumber(record.depth);
 	const elapsedMs = asNumber(record.elapsedMs);
-	return { model, thinking, depth, status, turns, toolCalls, touchedFiles, elapsedMs };
+	return {
+		model,
+		thinking,
+		depth,
+		status,
+		turns,
+		toolCalls,
+		touchedFiles,
+		elapsedMs,
+		inputTokens,
+		outputTokens,
+		reasoningTokens,
+		contextTokens,
+		contextWindow,
+		compactions: compaction.compactions,
+		compactionTokensBefore: compaction.compactionTokensBefore,
+		compactionTokensAfter: compaction.compactionTokensAfter,
+	};
+}
+
+export interface DelegateStats {
+	turns?: number;
+	inputTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
+	contextTokens?: number;
+	contextWindow?: number;
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
+}
+
+/** Expanded-only stats line: turns and token counts not already shown in the status row. */
+export function formatDelegateStats(details: DelegateStats | undefined): string | undefined {
+	if (!details) return undefined;
+	const parts: string[] = [];
+	if (details.turns) parts.push(`${details.turns} turn${details.turns === 1 ? "" : "s"}`);
+	if (details.inputTokens) parts.push(`${formatTokens(details.inputTokens)} in`);
+	if (details.outputTokens) parts.push(`${formatTokens(details.outputTokens)} out`);
+	if (details.reasoningTokens) parts.push(`${formatTokens(details.reasoningTokens)} reasoning`);
+	if (details.contextTokens) {
+		const window = details.contextWindow;
+		parts.push(
+			typeof window === "number" && Number.isFinite(window) && window > 0
+				? `${Math.round((100 * details.contextTokens) / window)}% ctx`
+				: `${formatTokens(details.contextTokens)} ctx`,
+		);
+	}
+	if (details.compactions) parts.push(`compacted ×${details.compactions}`);
+	if (details.compactionTokensBefore && details.compactionTokensAfter) {
+		parts.push(`${formatTokens(details.compactionTokensBefore)} → ${formatTokens(details.compactionTokensAfter)}`);
+	}
+	return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 /** Model id without its `provider/` prefix, capped for the compact status row. */
@@ -226,16 +325,164 @@ export function formatDelegateBrief(
 	return lines;
 }
 
-/** Drop the machine header (`[delegate: …]`, `Touched files: …`) and leading blanks. */
+/** Drop the machine header (`[delegate: …]` / `[run: …]`, `Touched files: …`) and leading blanks. */
 export function stripDelegateMeta(text: string): string[] {
 	const lines = text.split("\n");
 	let start = 0;
-	if (/^\s*\[delegate:/.test(lines[0] ?? "")) {
+	if (/^\s*\[(?:delegate:|run:)/.test(lines[0] ?? "")) {
 		start = 1;
 		if (/^\s*Touched files:/.test(lines[1] ?? "")) start = 2;
 	}
 	while (start < lines.length && lines[start].trim() === "") start++;
 	return lines.slice(start);
+}
+
+/** Touched files announced by a run/delegate result (`Touched files: a.ts, b.ts`), if present. */
+export function touchedFilesFromText(text: string): string[] {
+	for (const line of text.split("\n")) {
+		const match = /^\s*Touched files:\s*(.+)$/.exec(line);
+		if (match) return match[1].split(",").map((file) => file.trim()).filter(Boolean);
+	}
+	return [];
+}
+
+/** Drop a leading `[run … · status=…]` / `[run: …]` header so the preview shows the question/result itself. */
+export function stripRunHeader(lines: string[]): string[] {
+	if (lines.length > 0 && /^\s*\[run[\s:]/.test(lines[0] ?? "")) return lines.slice(1);
+	return lines;
+}
+
+/** Status/runId details attached by the orchestrator tools (`delegate`, `collect`, `reply`, `list`, `stop`, `ask`, `ask_user`). */
+export interface RunDetails {
+	runId?: string;
+	status?: string;
+	active?: number;
+	count?: number;
+	turns?: number;
+	toolCalls?: number;
+	touchedFiles?: string[];
+	inputTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
+	contextTokens?: number;
+	contextWindow?: number;
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
+	elapsedMs?: number;
+}
+
+export function parseRunDetails(details: unknown): RunDetails | undefined {
+	if (!details || typeof details !== "object") return undefined;
+	const record = details as Record<string, unknown>;
+	const runId = typeof record.runId === "string" && record.runId ? record.runId : undefined;
+	const status = typeof record.status === "string" && record.status ? record.status : undefined;
+	const active = asNumber(record.active);
+	const count = asNumber(record.count);
+	const turns = asNumber(record.turns);
+	const toolCalls = asNumber(record.toolCalls);
+	const touchedFiles = Array.isArray(record.touchedFiles)
+		? record.touchedFiles.filter((file): file is string => typeof file === "string" && file.trim() !== "")
+		: undefined;
+	const inputTokens = asNumber(record.inputTokens);
+	const outputTokens = asNumber(record.outputTokens);
+	const reasoningTokens = asNumber(record.reasoningTokens);
+	const contextTokens = asNumber(record.contextTokens);
+	const contextWindow = asNumber(record.contextWindow);
+	const compaction = parseCompaction(record);
+	const elapsedMs = asNumber(record.elapsedMs);
+	if (
+		runId === undefined &&
+		status === undefined &&
+		active === undefined &&
+		count === undefined &&
+		turns === undefined &&
+		toolCalls === undefined &&
+		inputTokens === undefined &&
+		outputTokens === undefined &&
+		reasoningTokens === undefined &&
+		contextTokens === undefined &&
+		contextWindow === undefined &&
+		compaction.compactions === undefined &&
+		elapsedMs === undefined &&
+		(touchedFiles === undefined || touchedFiles.length === 0)
+	) {
+		return undefined;
+	}
+	return {
+		runId,
+		status,
+		active,
+		count,
+		turns,
+		toolCalls,
+		touchedFiles,
+		inputTokens,
+		outputTokens,
+		reasoningTokens,
+		contextTokens,
+		contextWindow,
+		compactions: compaction.compactions,
+		compactionTokensBefore: compaction.compactionTokensBefore,
+		compactionTokensAfter: compaction.compactionTokensAfter,
+		elapsedMs,
+	};
+}
+
+/** One-line header for an orchestrator tool call: tool name plus its identifying arg. */
+export function formatRunHeader(toolName: string, args: ToolArgs | undefined): string {
+	if (!args || typeof args !== "object") return toolName;
+	switch (toolName) {
+		case "collect": {
+			const runId = argString(args, "runId");
+			return runId ? `collect ${runId}` : "collect";
+		}
+		case "reply":
+		case "stop": {
+			const runId = argString(args, "runId");
+			return `${toolName} ${runId || "…"}`;
+		}
+		case "ask":
+		case "ask_user": {
+			const question = firstLine(argString(args, "question"));
+			return question ? `${toolName} ${truncatePlain(question, 80)}` : `${toolName} …`;
+		}
+		case "list":
+			return "list";
+		default:
+			return toolName;
+	}
+}
+
+export interface RunStatus {
+	label: string;
+	kind: "error" | "warning" | "dim" | "success";
+}
+
+/** Status label for an orchestrator tool result, with the color kind the renderer applies. */
+export function runStatus(toolName: string, details: RunDetails | undefined, durationMs: number | undefined, isPartial: boolean): RunStatus {
+	const elapsed = formatToolTime(durationMs ?? details?.elapsedMs);
+	const tools =
+		details?.toolCalls && details.toolCalls > 0
+			? `${details.toolCalls} ${details.toolCalls === 1 ? "tool" : "tools"}`
+			: "";
+	const parts = [tools, elapsed].filter(Boolean).join(" · ");
+	if (isPartial) return { label: parts || "…", kind: "dim" };
+	if (toolName === "list" && details?.count !== undefined) {
+		return { label: `${details.count} run${details.count === 1 ? "" : "s"}`, kind: "dim" };
+	}
+	const status = details?.status;
+	if (status === "error" || status === "timeout" || status === "failed") {
+		return { label: status + (parts ? ` · ${parts}` : ""), kind: "error" };
+	}
+	if (status === "question" || status === "needs_answer" || status === "waiting_for_answer") {
+		return { label: status + (parts ? ` · ${parts}` : ""), kind: "warning" };
+	}
+	if (status === "completed" || status === "answered") {
+		return { label: `✓${parts ? ` ${parts}` : ""}`, kind: "success" };
+	}
+	if (status) return { label: status + (parts ? ` · ${parts}` : ""), kind: "dim" };
+	return { label: `✓${parts ? ` ${parts}` : ""}`, kind: "success" };
 }
 
 /** The live activity a streamed progress line carries after its `(model, 12s · 3 tools)` prefix. */

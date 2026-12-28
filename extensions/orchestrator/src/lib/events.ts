@@ -16,6 +16,16 @@ export interface WorkerSnapshot {
   inputTokens: number;
   outputTokens: number;
   reasoningTokens: number;
+  /** Prompt size of the most recent turn (input + cacheRead + cacheWrite), i.e. current context usage. */
+  contextTokens: number;
+  /** Number of successful compactions observed. */
+  compactions: number;
+  /** The most recent successful compaction, when its result carried token counts. */
+  lastCompaction?: {
+    reason?: string;
+    tokensBefore?: number;
+    tokensAfter?: number;
+  };
   finalText: string;
   errorMessage?: string;
 }
@@ -28,8 +38,7 @@ function summarizeToolArg(toolName: string, args: unknown): string {
   }
   if (typeof obj.command === "string" && obj.command.trim()) {
     const flat = obj.command.trim().replace(/\s+/g, " ");
-    const clipped = flat.length > 48 ? `${flat.slice(0, 48)}…` : flat;
-    return `${toolName}: ${clipped}`;
+    return `${toolName}: ${flat}`;
   }
   if (typeof obj.action === "string") {
     return `${toolName} ${obj.action}`;
@@ -46,6 +55,9 @@ export class WorkerEventStream {
   private inputTokens = 0;
   private outputTokens = 0;
   private reasoningTokens = 0;
+  private contextTokens = 0;
+  private compactions = 0;
+  private lastCompaction: WorkerSnapshot["lastCompaction"];
   private finalText = "";
   private errorMessage: string | undefined;
 
@@ -128,6 +140,7 @@ export class WorkerEventStream {
         this.inputTokens += inp;
         this.outputTokens += out;
         this.reasoningTokens += reas;
+        this.contextTokens = inp;
       }
 
       if (typeof msg.errorMessage === "string" && msg.errorMessage.trim()) {
@@ -158,6 +171,31 @@ export class WorkerEventStream {
       return true;
     }
 
+    if (type === "compaction_end") {
+      // Only an explicit `aborted: false` is a successful compaction; aborted or
+      // unflagged endings must not inflate the count.
+      if (ev.aborted === false) {
+        this.compactions++;
+        // Describe only this compaction: a tokenless compaction must not leave
+        // the previous one's sizes attached to the new count.
+        this.lastCompaction = undefined;
+        const result = ev.result as Record<string, unknown> | undefined;
+        if (result && typeof result === "object") {
+          const tokensBefore = Number(result.tokensBefore) || undefined;
+          const tokensAfter = Number(result.estimatedTokensAfter) || undefined;
+          if (tokensBefore || tokensAfter || typeof ev.reason === "string") {
+            this.lastCompaction = {
+              ...(typeof ev.reason === "string" ? { reason: ev.reason } : {}),
+              ...(tokensBefore ? { tokensBefore } : {}),
+              ...(tokensAfter ? { tokensAfter } : {}),
+            };
+          }
+        }
+        return true;
+      }
+      return false;
+    }
+
     if (type === "error" && typeof ev.message === "string" && ev.message.trim()) {
       this.errorMessage = ev.message.trim();
       return true;
@@ -175,6 +213,9 @@ export class WorkerEventStream {
       inputTokens: this.inputTokens,
       outputTokens: this.outputTokens,
       reasoningTokens: this.reasoningTokens,
+      contextTokens: this.contextTokens,
+      compactions: this.compactions,
+      lastCompaction: this.lastCompaction,
       finalText: this.finalText,
       errorMessage: this.errorMessage,
     };
