@@ -69,6 +69,7 @@ export function buildOrchestratorSystemPromptSection(opts: {
       ? "- Keep dependent work sequential; work depth-first."
       : "- Keep dependent work sequential; run independent work in parallel when allowed.",
     "- Give each run a self-contained brief: goal, scope/files, constraints, context, and verification step if applicable.",
+    "- Session child defaults (model/profile for all runs) are set with /orchestrator children <model> [profile]; do not rely on conversation memory for all-children model/profile changes.",
     "- Use recon when the repo or scope is unknown; otherwise pass context directly.",
     "- Ask for concise structured reports; do not ask for raw logs or full file contents.",
     "- Use list to track work and stop to halt unneeded runs.",

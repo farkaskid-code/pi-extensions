@@ -29,19 +29,28 @@ import {
   DEFAULT_CONFIG,
   THINKING_LEVELS,
   isThinkingLevel,
+  normalizeChildDefaults,
   parseSerialEnv,
   contextWindowForChild,
-  resolveModelForChild,
+  resolveChildModel,
   type OrchestratorConfig,
+  type SessionChildDefaults,
 } from "./lib/config.ts";
 import { clearConfigCache, loadOrchestratorConfig } from "./lib/config-io.ts";
 import { askParent } from "./lib/ipc.ts";
 import {
+  ENV_CHILD_GUIDELINES,
   ENV_IPC,
   ENV_ROLE,
   ENV_TITLE,
   ENV_TOKEN,
 } from "./lib/limits.ts";
+import {
+  defaultProfilesPath,
+  loadCalibrationProfilesFile,
+  parseChildrenCommand,
+  resolveProfile,
+} from "./lib/profiles.ts";
 import { SubagentManager } from "./lib/manager.ts";
 import type { ChildResult } from "./lib/types.ts";
 import {
@@ -64,6 +73,7 @@ interface PersistedMode {
   enabled: boolean;
   savedTools?: string[];
   serialOverride?: boolean;
+  childDefaults?: SessionChildDefaults;
 }
 
 const ORCHESTRATOR_TOOL_NAMES = [
@@ -224,6 +234,16 @@ export default function (pi: ExtensionAPI) {
   let modeEnabled = false;
   let savedTools: string[] | undefined;
   let serialOverride: boolean | undefined;
+  let childDefaults: SessionChildDefaults | undefined;
+
+  function appendPersistedMode(enabled: boolean, savedToolsToSave?: string[]): void {
+    pi.appendEntry(MODE_ENTRY_TYPE, {
+      enabled,
+      ...(savedToolsToSave ? { savedTools: savedToolsToSave } : {}),
+      ...(serialOverride !== undefined ? { serialOverride } : {}),
+      ...(childDefaults ? { childDefaults } : {}),
+    } satisfies PersistedMode);
+  }
 
   async function refreshConfig(ctx: ExtensionContext): Promise<OrchestratorConfig> {
     config = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
@@ -250,6 +270,10 @@ export default function (pi: ExtensionAPI) {
           if (pi.getFlag("orchestrator-serial") === true) return true;
           return undefined;
         },
+        resolveProfile: async (model, profile) => {
+          const file = await loadCalibrationProfilesFile(defaultProfilesPath(process.env, ctx.cwd));
+          return resolveProfile(file, model, profile);
+        },
       });
     }
     return manager;
@@ -273,11 +297,7 @@ export default function (pi: ExtensionAPI) {
     pi.setActiveTools(ORCHESTRATOR_TOOL_NAMES);
     ctx.ui.setStatus("orchestrator", serialStatusLabel(cfg));
     if (opts.persist !== false) {
-      pi.appendEntry(MODE_ENTRY_TYPE, {
-        enabled: true,
-        savedTools,
-        serialOverride,
-      } satisfies PersistedMode);
+      appendPersistedMode(true, savedTools);
     }
     ctx.ui.notify(
       `orchestrator: enabled${effectiveSerial(cfg) ? " (serial)" : ""}. Work tools are disabled; delegate work to runs.`,
@@ -299,10 +319,7 @@ export default function (pi: ExtensionAPI) {
       pi.setActiveTools(savedTools);
       savedTools = undefined;
     }
-    pi.appendEntry(MODE_ENTRY_TYPE, {
-      enabled: false,
-      serialOverride,
-    } satisfies PersistedMode);
+    appendPersistedMode(false);
     ctx.ui.setStatus("orchestrator", undefined);
     ctx.ui.notify("orchestrator: disabled. Previous tools restored.", "info");
   }
@@ -327,7 +344,7 @@ export default function (pi: ExtensionAPI) {
         const cfg = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
         const m = getManager(ctx);
         const serial = effectiveSerial(cfg);
-        const modelForProgress = resolveModelForChild(cfg, params.model, ctx.model);
+        const modelForProgress = resolveChildModel(cfg, childDefaults, params.model, ctx.model);
         const contextWindow = contextWindowForChild(modelForProgress, ctx.model);
         let lastUpdate = 0;
         const onProgress = onUpdate
@@ -375,6 +392,7 @@ export default function (pi: ExtensionAPI) {
             signal,
             activeModel: ctx.model,
             parentThinking: ctx.thinkingLevel,
+            childDefaults,
             onProgress: serial ? onProgress : undefined,
           });
 
@@ -556,24 +574,72 @@ export default function (pi: ExtensionAPI) {
       default: false,
     });
 
+    async function showStatus(ctx: ExtensionContext): Promise<void> {
+      const cfg = await refreshConfig(ctx);
+      const serial = effectiveSerial(cfg);
+      const active = manager?.list() ?? [];
+      const lines = [
+        `orchestrator: ${modeEnabled ? "on" : "off"}`,
+        `  serial: ${serial ? "on" : "off"}`,
+        `  maxConcurrency: ${serial ? 1 : cfg.maxConcurrency}`,
+        `  maxRuns: ${cfg.maxChildren}`,
+        `  timeoutMs: ${cfg.timeoutMs}`,
+        `  active runs: ${active.length}`,
+      ];
+      if (childDefaults) {
+        const file = await loadCalibrationProfilesFile(defaultProfilesPath(process.env, ctx.cwd));
+        const resolved = resolveProfile(file, childDefaults.model, childDefaults.profile);
+        const profileLabel =
+          childDefaults.profile === null
+            ? "off"
+            : childDefaults.profile ?? (resolved.profileName ? `default: ${resolved.profileName}` : "none");
+        lines.push(`  children: ${childDefaults.model} profile=${profileLabel}${resolved.thinkingLevel ? ` thinking=${resolved.thinkingLevel}` : ""}`);
+      } else {
+        lines.push("  children: none (config/inherit)");
+      }
+      if (active.length > 0) lines.push(formatRunList(active));
+      ctx.ui.notify(lines.join("\n"), "info");
+    }
+
     pi.registerCommand("orchestrator", {
-      description: "Toggle work orchestrator mode (on|off|status|serial on|off)",
+      description: "Toggle work orchestrator mode (on|off|status|serial on|off|children <model> [profile|off])",
       handler: async (args, ctx) => {
         const raw = args.trim().toLowerCase();
         if (raw === "" || raw === "status") {
-          const cfg = await refreshConfig(ctx);
-          const serial = effectiveSerial(cfg);
-          const active = manager?.list() ?? [];
-          const lines = [
-            `orchestrator: ${modeEnabled ? "on" : "off"}`,
-            `  serial: ${serial ? "on" : "off"}`,
-            `  maxConcurrency: ${serial ? 1 : cfg.maxConcurrency}`,
-            `  maxRuns: ${cfg.maxChildren}`,
-            `  timeoutMs: ${cfg.timeoutMs}`,
-            `  active runs: ${active.length}`,
-          ];
-          if (active.length > 0) lines.push(formatRunList(active));
-          ctx.ui.notify(lines.join("\n"), "info");
+          await showStatus(ctx);
+          return;
+        }
+        if (raw.startsWith("children")) {
+          const parsed = parseChildrenCommand(args);
+          if (parsed.kind === "status") {
+            await showStatus(ctx);
+            return;
+          }
+          if (parsed.kind === "clear") {
+            childDefaults = undefined;
+            appendPersistedMode(modeEnabled, modeEnabled && savedTools ? savedTools : undefined);
+            ctx.ui.notify("orchestrator: child defaults cleared (config/inherit).", "info");
+            return;
+          }
+          if (parsed.kind === "set") {
+            if (typeof parsed.profile === "string") {
+              const file = await loadCalibrationProfilesFile(defaultProfilesPath(process.env, ctx.cwd));
+              const resolved = resolveProfile(file, parsed.model, parsed.profile);
+              if (resolved.missing) {
+                ctx.ui.notify(
+                  `orchestrator: profile "${parsed.profile}" not found for ${parsed.model}. Available: ${resolved.available?.join(", ") || "(none)"}`,
+                  "warning",
+                );
+                return;
+              }
+            }
+            childDefaults = parsed.profile === undefined ? { model: parsed.model } : { model: parsed.model, profile: parsed.profile };
+            appendPersistedMode(modeEnabled, modeEnabled && savedTools ? savedTools : undefined);
+            const profileLabel = parsed.profile === null ? "off" : parsed.profile ?? "default (if any)";
+            ctx.ui.notify(`orchestrator: child defaults: ${parsed.model} profile=${profileLabel}`, "info");
+            return;
+          }
+          ctx.ui.notify(parsed.message, "warning");
           return;
         }
         if (raw === "on") {
@@ -590,11 +656,7 @@ export default function (pi: ExtensionAPI) {
           else if (raw === "serial off") serialOverride = false;
           else serialOverride = !effectiveSerial(cfg);
           if (modeEnabled) ctx.ui.setStatus("orchestrator", serialStatusLabel(cfg));
-          pi.appendEntry(MODE_ENTRY_TYPE, {
-            enabled: modeEnabled,
-            ...(modeEnabled && savedTools ? { savedTools } : {}),
-            serialOverride,
-          } satisfies PersistedMode);
+          appendPersistedMode(modeEnabled, modeEnabled && savedTools ? savedTools : undefined);
           ctx.ui.notify(
             `orchestrator: serial ${effectiveSerial(cfg) ? "on" : "off"}`,
             "info",
@@ -602,7 +664,7 @@ export default function (pi: ExtensionAPI) {
           return;
         }
         ctx.ui.notify(
-          "orchestrator: usage /orchestrator [on|off|status|serial on|off]",
+          "orchestrator: usage /orchestrator [on|off|status|serial on|off|children <provider/model-id> [profile|off]]",
           "warning",
         );
       },
@@ -724,6 +786,7 @@ export default function (pi: ExtensionAPI) {
     modeEnabled = false;
     savedTools = undefined;
     serialOverride = undefined;
+    childDefaults = undefined;
     if (isChild) return;
 
     let persisted: PersistedMode | undefined;
@@ -741,6 +804,7 @@ export default function (pi: ExtensionAPI) {
       ) {
         serialOverride = persisted.serialOverride;
       }
+      childDefaults = normalizeChildDefaults(persisted.childDefaults);
       if (persisted.enabled) {
         const restoredTools = Array.isArray(persisted.savedTools)
           ? persisted.savedTools.filter((name): name is string => typeof name === "string")
@@ -761,6 +825,7 @@ export default function (pi: ExtensionAPI) {
       await manager.disposeAll();
       manager = undefined;
     }
+    childDefaults = undefined;
     clearConfigCache();
   });
 
@@ -771,6 +836,8 @@ export default function (pi: ExtensionAPI) {
         serial: parseSerialEnv(process.env),
         title: process.env[ENV_TITLE],
       });
+      const guidelines = process.env[ENV_CHILD_GUIDELINES]?.trim();
+      if (guidelines) event.systemPromptOptions.sections.guidelines = guidelines;
       return;
     }
     if (modeEnabled) {

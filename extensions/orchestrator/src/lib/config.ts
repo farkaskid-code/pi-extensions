@@ -61,6 +61,31 @@ export interface OrchestratorConfig {
   debugDir?: string;
 }
 
+/** Session-scoped child defaults set via `/orchestrator children`. `profile` is
+ * `undefined` to use the model's default profile, a name for an explicit
+ * profile, or `null` for explicitly no profile. */
+export interface SessionChildDefaults {
+  model: string;
+  profile?: string | null;
+}
+
+export function isModelSpec(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim()) && value.indexOf("/") > 0 && value.indexOf("/") < value.trim().length - 1;
+}
+
+export function normalizeChildDefaults(raw: unknown): SessionChildDefaults | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (!isModelSpec(obj.model)) return undefined;
+  const model = (obj.model as string).trim();
+  if (obj.profile === null) return { model, profile: null };
+  if (typeof obj.profile === "string" && obj.profile.trim()) {
+    return { model, profile: obj.profile.trim() };
+  }
+  if (obj.profile !== undefined) return undefined;
+  return { model };
+}
+
 export const DEFAULT_CONFIG: OrchestratorConfig = {
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
@@ -218,6 +243,18 @@ export function resolveModel(
   return trimmed;
 }
 
+/** Resolve the model for a run: per-delegate override, then session child
+ * defaults, then configured model. */
+export function resolveChildModel(
+  config: OrchestratorConfig,
+  sessionDefaults: SessionChildDefaults | undefined,
+  override: string | undefined,
+  activeModel?: { provider?: string; id?: string },
+): string | undefined {
+  const configured = override?.trim() || sessionDefaults?.model?.trim() || config.model;
+  return resolveModel(configured, activeModel);
+}
+
 /** Resolve the model for a run, honoring an explicit per-delegate override. */
 export function resolveModelForChild(
   config: OrchestratorConfig,
@@ -241,6 +278,20 @@ export function contextWindowForChild(
     (activeModel.provider && activeModel.id && resolvedModel === `${activeModel.provider}/${activeModel.id}`) ||
     (activeModel.id && resolvedModel === activeModel.id);
   return matches ? window : undefined;
+}
+
+/** Resolve the thinking level for a run: per-delegate override, then the
+ * session child profile's thinking level, then configured thinking. */
+export function resolveChildThinking(
+  config: OrchestratorConfig,
+  override: ThinkingLevel | undefined,
+  profileThinking: ThinkingLevel | undefined,
+  parentThinking: ThinkingLevel | undefined,
+): ThinkingLevel | undefined {
+  if (override) return override;
+  if (profileThinking) return profileThinking;
+  if (config.thinking === "inherit") return parentThinking;
+  return config.thinking;
 }
 
 /** Resolve the thinking level for a run, honoring an explicit override. */

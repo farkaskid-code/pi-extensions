@@ -17,6 +17,7 @@ import {
   ENV_SERIAL,
   ENV_TITLE,
   ENV_TOKEN,
+  ENV_CHILD_GUIDELINES,
   ENV_BIN,
   KILL_GRACE_MS,
   MAX_STDERR_CHARS,
@@ -45,6 +46,7 @@ export interface ChildAgentOptions {
   verify?: string;
   model?: string;
   thinking?: ThinkingLevel;
+  guidelines?: string;
   cwd: string;
   projectTrusted: boolean;
   timeoutMs: number;
@@ -206,6 +208,8 @@ export class ChildAgent {
       };
       if (this.options.title) childEnv[ENV_TITLE] = this.options.title;
       else delete childEnv[ENV_TITLE];
+      if (this.options.guidelines?.trim()) childEnv[ENV_CHILD_GUIDELINES] = this.options.guidelines.trim();
+      else delete childEnv[ENV_CHILD_GUIDELINES];
       delete childEnv.PI_SESSION_FILE;
       delete childEnv.PI_SESSION_ID;
 
@@ -435,6 +439,7 @@ export class ChildAgent {
         serial: this.options.serial,
         model: this.options.model,
         thinking: this.options.thinking,
+        ...(this.options.guidelines ? { guidelines: this.options.guidelines } : {}),
         cwd: this.options.cwd,
         args,
         env: {

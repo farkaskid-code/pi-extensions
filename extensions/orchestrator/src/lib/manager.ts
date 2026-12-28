@@ -6,11 +6,13 @@
 import { ChildAgent, type ChildAgentOptions } from "./child.ts";
 import {
   contextWindowForChild,
-  resolveModelForChild,
-  resolveThinkingForChild,
+  resolveChildModel,
+  resolveChildThinking,
   type OrchestratorConfig,
+  type SessionChildDefaults,
   type ThinkingLevel,
 } from "./config.ts";
+import type { ResolvedChildProfile } from "./profiles.ts";
 import type { WorkerSnapshot } from "./events.ts";
 import { MAX_TIMEOUT_MS, MIN_TIMEOUT_MS } from "./limits.ts";
 import type {
@@ -45,6 +47,8 @@ export interface ManagerOptions {
   isSerial: () => boolean | undefined;
   /** Test seam: override child construction. */
   createChild?: (options: ChildAgentOptions) => ChildHandle;
+  /** Resolve the session child profile for a model (parent-side lookup). */
+  resolveProfile?: (model: string, profile?: string | null) => Promise<ResolvedChildProfile>;
 }
 
 export interface SpawnRequest {
@@ -59,6 +63,7 @@ export interface SpawnRequest {
   signal?: AbortSignal;
   activeModel?: { provider?: string; id?: string; contextWindow?: number };
   parentThinking?: ThinkingLevel;
+  childDefaults?: SessionChildDefaults;
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number) => void;
 }
 
@@ -181,12 +186,19 @@ export class SubagentManager {
     let childIdForCleanup: string | undefined;
     try {
       if (request.signal?.aborted) throw new Error("Spawn aborted.");
-      const model = resolveModelForChild(config, request.model, request.activeModel);
-      const thinking = resolveThinkingForChild(
-        config,
-        request.thinking,
-        request.parentThinking,
-      );
+      const model = resolveChildModel(config, request.childDefaults, request.model, request.activeModel);
+      let thinking = resolveChildThinking(config, request.thinking, undefined, request.parentThinking);
+      let guidelines: string | undefined;
+      if (request.childDefaults && this.options.resolveProfile && model === request.childDefaults.model) {
+        const resolved = await this.options.resolveProfile(request.childDefaults.model, request.childDefaults.profile);
+        if (resolved.missing) {
+          throw new Error(
+            `Child profile "${resolved.profileName}" not found for model "${request.childDefaults.model}". Available: ${resolved.available?.join(", ") || "(none)"}`,
+          );
+        }
+        if (!request.thinking && resolved.thinkingLevel) thinking = resolved.thinkingLevel;
+        guidelines = resolved.guidelines;
+      }
       const timeoutMs =
         request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs)
           ? Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, Math.trunc(request.timeoutMs)))
@@ -205,6 +217,7 @@ export class SubagentManager {
         verify: request.verify,
         model,
         thinking,
+        ...(guidelines ? { guidelines } : {}),
         cwd: this.options.cwd,
         projectTrusted: this.options.projectTrusted,
         timeoutMs,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0
+
+- Added session child defaults via `/orchestrator children <provider/model-id> [profile|off]` (and `children off`/`children status`): every run uses that model and its calibration profile unless a per-delegate `model` override wins. The parent resolves the profile from `calibration-profiles.json` and passes its guidelines and thinking level to the run; the run still loads only the orchestrator extension.
+
 ## 0.14.0
 
 - `collect`/`reply`/`stop` now forward `contextWindow` (recorded per run at spawn, inherited-model only), so their expanded stats show context usage as a percentage like `delegate` instead of the raw-token fallback.

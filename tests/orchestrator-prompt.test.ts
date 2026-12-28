@@ -41,6 +41,7 @@ describe("system prompt sections", () => {
     expect(parallel).toContain("Use one run for small/self-contained tasks");
     expect(parallel).toContain("no UI is available");
     expect(parallel).toContain("prefer an independent verification pass");
+    expect(parallel).toContain("/orchestrator children <model> [profile]");
 
     const serial = buildOrchestratorSystemPromptSection({ serial: true });
     expect(serial).toContain("Serial mode is enabled");

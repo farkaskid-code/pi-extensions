@@ -160,6 +160,40 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     }
   });
 
+  it("applies session child defaults to model, thinking, and guidelines", async () => {
+    await installFakeChild();
+    const debugDir = join(tempDir!, "debug");
+    const config = mergeOrchestratorConfig(DEFAULT_CONFIG, { timeoutMs: 10_000, debugDir });
+    const manager = new SubagentManager({
+      cwd: tempDir ?? process.cwd(),
+      projectTrusted: false,
+      extensionPath: "/tmp/orchestrator.ts",
+      getConfig: async () => config,
+      isSerial: () => undefined,
+      resolveProfile: async () => ({ profileName: "quick", guidelines: "Be quick.", thinkingLevel: "low" }),
+    });
+    try {
+      await manager.spawn({
+        task: "do work",
+        childDefaults: { model: "strata/qwen4", profile: "quick" },
+        activeModel: { provider: "p", id: "m" },
+      });
+      await manager.waitForEvent();
+      await manager.answer("s1", "A");
+      await manager.waitForEvent();
+      const meta = JSON.parse(await readFile(join(debugDir, "s1.meta.json"), "utf8"));
+      expect(meta.model).toBe("strata/qwen4");
+      expect(meta.thinking).toBe("low");
+      expect(meta.guidelines).toBe("Be quick.");
+      expect(meta.args).toContain("--model");
+      expect(meta.args).toContain("strata/qwen4");
+      expect(meta.args).toContain("--thinking");
+      expect(meta.args).toContain("low");
+    } finally {
+      await manager.disposeAll();
+    }
+  });
+
   it("rejects when the child binary cannot spawn", async () => {
     previousBin = process.env[ENV_BIN];
     process.env[ENV_BIN] = "/nonexistent/orchestrator-pi";
