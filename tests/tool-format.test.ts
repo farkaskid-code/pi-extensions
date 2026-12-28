@@ -345,6 +345,10 @@ describe("formatDelegateStats", () => {
 		expect(
 			formatDelegateStats({ turns: 2, contextTokens: 70000, contextWindow: 0 }),
 		).toBe("2 turns · 70k ctx");
+		expect(
+			formatDelegateStats({ turns: 2, contextTokens: 70000, contextWindow: 200000, compactions: 1, compactionTokensBefore: 45000, compactionTokensAfter: 12000 }),
+		).toBe("2 turns · 35% ctx · compacted ×1 · 45k → 12k");
+		expect(formatDelegateStats({ turns: 2, compactions: 2 })).toBe("2 turns · compacted ×2");
 		expect(formatDelegateStats({})).toBeUndefined();
 		expect(formatDelegateStats(undefined)).toBeUndefined();
 	});

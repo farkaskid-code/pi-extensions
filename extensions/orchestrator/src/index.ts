@@ -208,6 +208,8 @@ function eventDetails(runId: string, event: { type: string; result?: ChildResult
     details.outputTokens = result.outputTokens;
     details.reasoningTokens = result.reasoningTokens;
     details.contextTokens = result.contextTokens;
+    details.compactions = result.compactions;
+    if (result.lastCompaction) details.lastCompaction = result.lastCompaction;
     if (contextWindow) details.contextWindow = contextWindow;
     details.elapsedMs = result.elapsedMs;
   }
@@ -349,6 +351,8 @@ export default function (pi: ExtensionAPI) {
                     outputTokens: snap.outputTokens,
                     reasoningTokens: snap.reasoningTokens,
                     contextTokens: snap.contextTokens,
+                    compactions: snap.compactions,
+                    ...(snap.lastCompaction ? { lastCompaction: snap.lastCompaction } : {}),
                     ...(contextWindow ? { contextWindow } : {}),
                   },
                 });

@@ -165,6 +165,28 @@ export interface DelegateToolDetails {
 	reasoningTokens?: number;
 	contextTokens?: number;
 	contextWindow?: number;
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
+}
+
+/** Compaction counts and last-compaction token sizes from a details record. */
+function parseCompaction(record: Record<string, unknown>): {
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
+} {
+	const compactions = asNumber(record.compactions);
+	const last = record.lastCompaction;
+	const tokensBefore =
+		last && typeof last === "object"
+			? asNumber((last as Record<string, unknown>).tokensBefore)
+			: undefined;
+	const tokensAfter =
+		last && typeof last === "object"
+			? asNumber((last as Record<string, unknown>).tokensAfter)
+			: undefined;
+	return { compactions, compactionTokensBefore: tokensBefore, compactionTokensAfter: tokensAfter };
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -184,6 +206,7 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 	const reasoningTokens = asNumber(record.reasoningTokens);
 	const contextTokens = asNumber(record.contextTokens);
 	const contextWindow = asNumber(record.contextWindow);
+	const compaction = parseCompaction(record);
 	const touchedFiles = Array.isArray(record.touchedFiles)
 		? record.touchedFiles.filter((file): file is string => typeof file === "string" && file.trim() !== "")
 		: [];
@@ -197,6 +220,7 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 		reasoningTokens === undefined &&
 		contextTokens === undefined &&
 		contextWindow === undefined &&
+		compaction.compactions === undefined &&
 		touchedFiles.length === 0
 	) {
 		return undefined;
@@ -218,6 +242,9 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 		reasoningTokens,
 		contextTokens,
 		contextWindow,
+		compactions: compaction.compactions,
+		compactionTokensBefore: compaction.compactionTokensBefore,
+		compactionTokensAfter: compaction.compactionTokensAfter,
 	};
 }
 
@@ -228,6 +255,9 @@ export interface DelegateStats {
 	reasoningTokens?: number;
 	contextTokens?: number;
 	contextWindow?: number;
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
 }
 
 /** Expanded-only stats line: turns and token counts not already shown in the status row. */
@@ -245,6 +275,10 @@ export function formatDelegateStats(details: DelegateStats | undefined): string 
 				? `${Math.round((100 * details.contextTokens) / window)}% ctx`
 				: `${formatTokens(details.contextTokens)} ctx`,
 		);
+	}
+	if (details.compactions) parts.push(`compacted ×${details.compactions}`);
+	if (details.compactionTokensBefore && details.compactionTokensAfter) {
+		parts.push(`${formatTokens(details.compactionTokensBefore)} → ${formatTokens(details.compactionTokensAfter)}`);
 	}
 	return parts.length > 0 ? parts.join(" · ") : undefined;
 }
@@ -332,6 +366,9 @@ export interface RunDetails {
 	reasoningTokens?: number;
 	contextTokens?: number;
 	contextWindow?: number;
+	compactions?: number;
+	compactionTokensBefore?: number;
+	compactionTokensAfter?: number;
 	elapsedMs?: number;
 }
 
@@ -352,6 +389,7 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 	const reasoningTokens = asNumber(record.reasoningTokens);
 	const contextTokens = asNumber(record.contextTokens);
 	const contextWindow = asNumber(record.contextWindow);
+	const compaction = parseCompaction(record);
 	const elapsedMs = asNumber(record.elapsedMs);
 	if (
 		runId === undefined &&
@@ -365,6 +403,7 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 		reasoningTokens === undefined &&
 		contextTokens === undefined &&
 		contextWindow === undefined &&
+		compaction.compactions === undefined &&
 		elapsedMs === undefined &&
 		(touchedFiles === undefined || touchedFiles.length === 0)
 	) {
@@ -383,6 +422,9 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 		reasoningTokens,
 		contextTokens,
 		contextWindow,
+		compactions: compaction.compactions,
+		compactionTokensBefore: compaction.compactionTokensBefore,
+		compactionTokensAfter: compaction.compactionTokensAfter,
 		elapsedMs,
 	};
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- The expanded stats line now includes compaction information when a run compacted: `compacted ×1 · 45k → 12k` (count, plus the last compaction's before/after token sizes when known).
+
 ## 0.8.0
 
 - When `details.contextWindow` is known, the expanded stats line shows context usage as a percentage (`35% ctx`) instead of the raw token count; the raw form remains the fallback.

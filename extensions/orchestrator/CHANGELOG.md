@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0
+
+- Worker streams now track successful `compaction_end` events (count plus the last compaction's `tokensBefore`/`estimatedTokensAfter`), forwarded through run details so the expanded stats line can show compaction.
+
 ## 0.12.0
 
 - `delegate` progress and finished details now also carry `contextWindow` when the run inherits the parent's active model, so the expanded stats line can show context usage as a percentage. Explicit model overrides keep the raw-token fallback.

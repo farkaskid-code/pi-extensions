@@ -34,6 +34,12 @@ export interface ChildResult {
   outputTokens: number;
   reasoningTokens: number;
   contextTokens: number;
+  compactions: number;
+  lastCompaction?: {
+    reason?: string;
+    tokensBefore?: number;
+    tokensAfter?: number;
+  };
   elapsedMs: number;
 }
 

@@ -18,6 +18,14 @@ export interface WorkerSnapshot {
   reasoningTokens: number;
   /** Prompt size of the most recent turn (input + cacheRead + cacheWrite), i.e. current context usage. */
   contextTokens: number;
+  /** Number of successful compactions observed. */
+  compactions: number;
+  /** The most recent successful compaction, when its result carried token counts. */
+  lastCompaction?: {
+    reason?: string;
+    tokensBefore?: number;
+    tokensAfter?: number;
+  };
   finalText: string;
   errorMessage?: string;
 }
@@ -48,6 +56,8 @@ export class WorkerEventStream {
   private outputTokens = 0;
   private reasoningTokens = 0;
   private contextTokens = 0;
+  private compactions = 0;
+  private lastCompaction: WorkerSnapshot["lastCompaction"];
   private finalText = "";
   private errorMessage: string | undefined;
 
@@ -161,6 +171,26 @@ export class WorkerEventStream {
       return true;
     }
 
+    if (type === "compaction_end") {
+      if (ev.aborted !== true) {
+        this.compactions++;
+        const result = ev.result as Record<string, unknown> | undefined;
+        if (result && typeof result === "object") {
+          const tokensBefore = Number(result.tokensBefore) || undefined;
+          const tokensAfter = Number(result.estimatedTokensAfter) || undefined;
+          if (tokensBefore || tokensAfter || typeof ev.reason === "string") {
+            this.lastCompaction = {
+              ...(typeof ev.reason === "string" ? { reason: ev.reason } : {}),
+              ...(tokensBefore ? { tokensBefore } : {}),
+              ...(tokensAfter ? { tokensAfter } : {}),
+            };
+          }
+        }
+        return true;
+      }
+      return false;
+    }
+
     if (type === "error" && typeof ev.message === "string" && ev.message.trim()) {
       this.errorMessage = ev.message.trim();
       return true;
@@ -179,6 +209,8 @@ export class WorkerEventStream {
       outputTokens: this.outputTokens,
       reasoningTokens: this.reasoningTokens,
       contextTokens: this.contextTokens,
+      compactions: this.compactions,
+      lastCompaction: this.lastCompaction,
       finalText: this.finalText,
       errorMessage: this.errorMessage,
     };

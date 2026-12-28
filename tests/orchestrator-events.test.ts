@@ -3,6 +3,35 @@ import { WorkerEventStream } from "../extensions/orchestrator/src/lib/events.ts"
 import { MAX_TOUCHED_FILES } from "../extensions/orchestrator/src/lib/limits.ts";
 
 describe("orchestrator WorkerEventStream", () => {
+  it("counts successful compactions and keeps the last compaction's token sizes", () => {
+    const stream = new WorkerEventStream();
+    stream.feed(
+      JSON.stringify({
+        type: "compaction_end",
+        reason: "threshold",
+        aborted: false,
+        result: { tokensBefore: 45000, estimatedTokensAfter: 12000 },
+      }) + "\n",
+    );
+    expect(stream.snapshot().compactions).toBe(1);
+    expect(stream.snapshot().lastCompaction).toEqual({
+      reason: "threshold",
+      tokensBefore: 45000,
+      tokensAfter: 12000,
+    });
+    stream.feed(
+      JSON.stringify({
+        type: "compaction_end",
+        reason: "overflow",
+        aborted: true,
+        result: { tokensBefore: 90000, estimatedTokensAfter: 30000 },
+      }) + "\n",
+    );
+    expect(stream.snapshot().compactions).toBe(1);
+    stream.feed(JSON.stringify({ type: "compaction_end", reason: "manual", aborted: false }) + "\n");
+    expect(stream.snapshot().compactions).toBe(2);
+  });
+
   it("tracks contextTokens as the most recent prompt size (input + cacheRead + cacheWrite)", () => {
     const stream = new WorkerEventStream();
     stream.feed(
