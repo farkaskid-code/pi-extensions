@@ -228,6 +228,21 @@ export function resolveModelForChild(
   return resolveModel(configured, activeModel);
 }
 
+/** The active model's context window when the resolved model is the inherited one; undefined for explicit overrides. */
+export function contextWindowForChild(
+  resolvedModel: string | undefined,
+  activeModel?: { provider?: string; id?: string; contextWindow?: number },
+): number | undefined {
+  const window = activeModel?.contextWindow;
+  if (!resolvedModel || !activeModel || typeof window !== "number" || !Number.isFinite(window) || window <= 0) {
+    return undefined;
+  }
+  const matches =
+    (activeModel.provider && activeModel.id && resolvedModel === `${activeModel.provider}/${activeModel.id}`) ||
+    (activeModel.id && resolvedModel === activeModel.id);
+  return matches ? window : undefined;
+}
+
 /** Resolve the thinking level for a run, honoring an explicit override. */
 export function resolveThinkingForChild(
   config: OrchestratorConfig,

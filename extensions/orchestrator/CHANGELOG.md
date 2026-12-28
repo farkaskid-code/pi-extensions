@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- `delegate` progress and finished details now also carry `contextWindow` when the run inherits the parent's active model, so the expanded stats line can show context usage as a percentage. Explicit model overrides keep the raw-token fallback.
+
 ## 0.11.0
 
 - Run results and progress updates now carry `contextTokens` (the most recent turn's prompt size: input + cacheRead + cacheWrite), so the expanded stats line can show current context usage.

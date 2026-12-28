@@ -339,6 +339,12 @@ describe("formatDelegateStats", () => {
 		expect(
 			formatDelegateStats({ turns: 2, inputTokens: 4100, outputTokens: 1200, reasoningTokens: 300, contextTokens: 12400 }),
 		).toBe("2 turns · 4.1k in · 1.2k out · 300 reasoning · 12k ctx");
+		expect(
+			formatDelegateStats({ turns: 2, inputTokens: 4100, outputTokens: 1200, reasoningTokens: 300, contextTokens: 70000, contextWindow: 200000 }),
+		).toBe("2 turns · 4.1k in · 1.2k out · 300 reasoning · 35% ctx");
+		expect(
+			formatDelegateStats({ turns: 2, contextTokens: 70000, contextWindow: 0 }),
+		).toBe("2 turns · 70k ctx");
 		expect(formatDelegateStats({})).toBeUndefined();
 		expect(formatDelegateStats(undefined)).toBeUndefined();
 	});

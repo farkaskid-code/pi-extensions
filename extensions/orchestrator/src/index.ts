@@ -30,6 +30,7 @@ import {
   THINKING_LEVELS,
   isThinkingLevel,
   parseSerialEnv,
+  contextWindowForChild,
   resolveModelForChild,
   type OrchestratorConfig,
 } from "./lib/config.ts";
@@ -196,7 +197,7 @@ function eventIsError(event: { type: string }): boolean {
 }
 
 /** Tool result details for a run event, including metrics when the event carries a result. */
-function eventDetails(runId: string, event: { type: string; result?: ChildResult }): Record<string, unknown> {
+function eventDetails(runId: string, event: { type: string; result?: ChildResult }, contextWindow?: number): Record<string, unknown> {
   const details: Record<string, unknown> = { runId, status: event.type };
   const result = event.result;
   if (result) {
@@ -207,6 +208,7 @@ function eventDetails(runId: string, event: { type: string; result?: ChildResult
     details.outputTokens = result.outputTokens;
     details.reasoningTokens = result.reasoningTokens;
     details.contextTokens = result.contextTokens;
+    if (contextWindow) details.contextWindow = contextWindow;
     details.elapsedMs = result.elapsedMs;
   }
   return details;
@@ -324,6 +326,7 @@ export default function (pi: ExtensionAPI) {
         const m = getManager(ctx);
         const serial = effectiveSerial(cfg);
         const modelForProgress = resolveModelForChild(cfg, params.model, ctx.model);
+        const contextWindow = contextWindowForChild(modelForProgress, ctx.model);
         let lastUpdate = 0;
         const onProgress = onUpdate
           ? (snap: Parameters<typeof formatProgressLine>[2], elapsedMs: number) => {
@@ -346,6 +349,7 @@ export default function (pi: ExtensionAPI) {
                     outputTokens: snap.outputTokens,
                     reasoningTokens: snap.reasoningTokens,
                     contextTokens: snap.contextTokens,
+                    ...(contextWindow ? { contextWindow } : {}),
                   },
                 });
               } catch {
@@ -371,7 +375,7 @@ export default function (pi: ExtensionAPI) {
           });
 
           if (result.event) {
-            const details = eventDetails(result.childId, result.event);
+            const details = eventDetails(result.childId, result.event, contextWindow);
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);

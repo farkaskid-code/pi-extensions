@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- When `details.contextWindow` is known, the expanded stats line shows context usage as a percentage (`35% ctx`) instead of the raw token count; the raw form remains the fallback.
+
 ## 0.7.0
 
 - The expanded stats line now includes the run's current context size (`12k ctx`), sourced from `details.contextTokens`.

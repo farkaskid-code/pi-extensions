@@ -164,6 +164,7 @@ export interface DelegateToolDetails {
 	outputTokens?: number;
 	reasoningTokens?: number;
 	contextTokens?: number;
+	contextWindow?: number;
 }
 
 function asNumber(value: unknown): number | undefined {
@@ -182,6 +183,7 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 	const outputTokens = asNumber(record.outputTokens);
 	const reasoningTokens = asNumber(record.reasoningTokens);
 	const contextTokens = asNumber(record.contextTokens);
+	const contextWindow = asNumber(record.contextWindow);
 	const touchedFiles = Array.isArray(record.touchedFiles)
 		? record.touchedFiles.filter((file): file is string => typeof file === "string" && file.trim() !== "")
 		: [];
@@ -194,6 +196,7 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 		outputTokens === undefined &&
 		reasoningTokens === undefined &&
 		contextTokens === undefined &&
+		contextWindow === undefined &&
 		touchedFiles.length === 0
 	) {
 		return undefined;
@@ -214,6 +217,7 @@ export function parseDelegateDetails(details: unknown): DelegateToolDetails | un
 		outputTokens,
 		reasoningTokens,
 		contextTokens,
+		contextWindow,
 	};
 }
 
@@ -223,6 +227,7 @@ export interface DelegateStats {
 	outputTokens?: number;
 	reasoningTokens?: number;
 	contextTokens?: number;
+	contextWindow?: number;
 }
 
 /** Expanded-only stats line: turns and token counts not already shown in the status row. */
@@ -233,7 +238,14 @@ export function formatDelegateStats(details: DelegateStats | undefined): string 
 	if (details.inputTokens) parts.push(`${formatTokens(details.inputTokens)} in`);
 	if (details.outputTokens) parts.push(`${formatTokens(details.outputTokens)} out`);
 	if (details.reasoningTokens) parts.push(`${formatTokens(details.reasoningTokens)} reasoning`);
-	if (details.contextTokens) parts.push(`${formatTokens(details.contextTokens)} ctx`);
+	if (details.contextTokens) {
+		const window = details.contextWindow;
+		parts.push(
+			typeof window === "number" && Number.isFinite(window) && window > 0
+				? `${Math.round((100 * details.contextTokens) / window)}% ctx`
+				: `${formatTokens(details.contextTokens)} ctx`,
+		);
+	}
 	return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
@@ -319,6 +331,7 @@ export interface RunDetails {
 	outputTokens?: number;
 	reasoningTokens?: number;
 	contextTokens?: number;
+	contextWindow?: number;
 	elapsedMs?: number;
 }
 
@@ -338,6 +351,7 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 	const outputTokens = asNumber(record.outputTokens);
 	const reasoningTokens = asNumber(record.reasoningTokens);
 	const contextTokens = asNumber(record.contextTokens);
+	const contextWindow = asNumber(record.contextWindow);
 	const elapsedMs = asNumber(record.elapsedMs);
 	if (
 		runId === undefined &&
@@ -350,6 +364,7 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 		outputTokens === undefined &&
 		reasoningTokens === undefined &&
 		contextTokens === undefined &&
+		contextWindow === undefined &&
 		elapsedMs === undefined &&
 		(touchedFiles === undefined || touchedFiles.length === 0)
 	) {
@@ -367,6 +382,7 @@ export function parseRunDetails(details: unknown): RunDetails | undefined {
 		outputTokens,
 		reasoningTokens,
 		contextTokens,
+		contextWindow,
 		elapsedMs,
 	};
 }
