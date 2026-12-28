@@ -3,9 +3,8 @@
  *
  * Top-level mode:
  * - `/orchestrator on|off|status` and `--orchestrator` toggle a user-facing
- *   orchestrator that never does work directly. Its active tools are only
- *   delegation/communication tools; work tools are blocked by a `tool_call`
- *   guard.
+ *   orchestrator. Orchestration tools are added alongside the normal work
+ *   tools; delegation is one capability, not a replacement for direct work.
  * - Runs are headless `pi --mode json` processes with isolated contexts
  *   and a parent/run question-bubbling IPC channel.
  *
@@ -84,17 +83,6 @@ const ORCHESTRATOR_TOOL_NAMES = [
   "stop",
   "ask_user",
 ];
-
-const WORK_TOOL_NAMES = new Set([
-  "read",
-  "bash",
-  "powershell",
-  "edit",
-  "write",
-  "grep",
-  "find",
-  "ls",
-]);
 
 const DelegateParams = Type.Object({
   task: Type.String({
@@ -312,15 +300,19 @@ export default function (pi: ExtensionAPI) {
       return;
     }
     const cfg = await refreshConfig(ctx);
-    savedTools = opts.savedTools ?? pi.getActiveTools();
+    const activeTools = opts.savedTools ?? pi.getActiveTools();
+    savedTools = activeTools;
     modeEnabled = true;
-    pi.setActiveTools(ORCHESTRATOR_TOOL_NAMES);
+    pi.setActiveTools([
+      ...activeTools,
+      ...ORCHESTRATOR_TOOL_NAMES.filter((name) => !activeTools.includes(name)),
+    ]);
     ctx.ui.setStatus("orchestrator", serialStatusLabel(cfg));
     if (opts.persist !== false) {
       appendPersistedMode(true, savedTools);
     }
     ctx.ui.notify(
-      `orchestrator: enabled${effectiveSerial(cfg) ? " (serial)" : ""}. Work tools are disabled; delegate work to runs.`,
+      `orchestrator: enabled${effectiveSerial(cfg) ? " (serial)" : ""}. Orchestration tools added; work tools remain available.`,
       "info",
     );
   }
@@ -459,16 +451,24 @@ export default function (pi: ExtensionAPI) {
       name: "collect",
       label: "Collect",
       description:
-        "Collect the next event from a run: a question, completion, failure, timeout, or needs_answer. Streams active run status while waiting.",
+        "Poll a run for a question, completion, failure, timeout, or needs_answer. In parallel mode returns immediately unless timeoutMs is given; in serial mode waits for the next event.",
       promptSnippet: "Collect a run's question or completion",
       promptGuidelines: [
         "After delegating runs, call collect to receive their questions and results.",
+        "In parallel mode collect returns immediately unless a timeoutMs is given; do other work between polls.",
         "If collect reports needs_answer, call reply or bubble the question up.",
       ],
       parameters: CollectParams,
       defaultActive,
       executionMode: "sequential",
       async execute(_toolCallId, params, signal, onUpdate, ctx) {
+        const cfg = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
+        const serial = effectiveSerial(cfg);
+        const waitTimeoutMs = serial
+          ? params.timeoutMs
+          : params.timeoutMs === undefined
+            ? 0
+            : Math.min(30_000, Math.max(0, params.timeoutMs));
         const m = getManager(ctx);
         const interval = onUpdate
           ? setInterval(() => {
@@ -486,7 +486,7 @@ export default function (pi: ExtensionAPI) {
         try {
           const event = await m.waitForEvent({
             childId: params.runId,
-            timeoutMs: params.timeoutMs,
+            timeoutMs: waitTimeoutMs,
             signal,
           });
           const runId = params.runId ?? ("childId" in event ? event.childId : undefined);
@@ -619,7 +619,6 @@ export default function (pi: ExtensionAPI) {
         `orchestrator: ${modeEnabled ? "on" : "off"}`,
         `  serial: ${serial ? "on" : "off"}`,
         `  maxConcurrency: ${serial ? 1 : cfg.maxConcurrency}`,
-        `  maxRuns: ${cfg.maxChildren}`,
         `  timeoutMs: ${cfg.timeoutMs}`,
         `  active runs: ${active.length}`,
       ];
@@ -883,24 +882,9 @@ export default function (pi: ExtensionAPI) {
         buildOrchestratorSystemPromptSection({
           serial,
           maxConcurrency: serial ? 1 : config.maxConcurrency,
-          maxRuns: config.maxChildren,
         });
     }
   });
 
-  pi.on("tool_call", (event) => {
-    if (isChild || !modeEnabled) return undefined;
-    if (ORCHESTRATOR_TOOL_NAMES.includes(event.toolName)) return undefined;
-    if (WORK_TOOL_NAMES.has(event.toolName)) {
-      return {
-        block: true,
-        reason:
-          "Orchestrator mode: do not perform work directly. Delegate it to a run with delegate.",
-      };
-    }
-    return {
-      block: true,
-      reason: `Orchestrator mode: tool "${event.toolName}" is disabled. Use only orchestration tools and delegate work to runs.`,
-    };
-  });
+
 }

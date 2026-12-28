@@ -124,7 +124,6 @@ export class SubagentManager {
   private readonly queues = new Map<string, ChildEvent[]>();
   private readonly waiters = new Set<() => void>();
   private counter = 0;
-  private spawnedCount = 0;
   private disposed = false;
   private spawnQueue: Promise<void> = Promise.resolve();
 
@@ -176,12 +175,6 @@ export class SubagentManager {
       const activeIds = active.map((child) => child.childId).join(", ");
       throw new Error(
         `Concurrency limit reached (${maxConcurrency} active: ${activeIds}). Collect one before delegating another.`,
-      );
-    }
-
-    if (this.spawnedCount >= config.maxChildren) {
-      throw new Error(
-        `Run limit reached (${config.maxChildren} runs delegated).`,
       );
     }
 
@@ -242,7 +235,6 @@ export class SubagentManager {
       this.allSummaries.set(childId, child.getSummary());
       const contextWindow = contextWindowForChild(model, request.activeModel);
       if (contextWindow !== undefined) this.contextWindows.set(childId, contextWindow);
-      this.spawnedCount++;
       try {
         await child.start();
         childStarted = true;
@@ -250,7 +242,6 @@ export class SubagentManager {
         this.children.delete(childId);
         this.queues.delete(childId);
         this.allSummaries.delete(childId);
-        this.spawnedCount = Math.max(0, this.spawnedCount - 1);
         throw err;
       }
 
@@ -259,7 +250,6 @@ export class SubagentManager {
         this.children.delete(childId);
         this.queues.delete(childId);
         this.allSummaries.delete(childId);
-        this.spawnedCount = Math.max(0, this.spawnedCount - 1);
         throw new Error("Manager disposed.");
       }
       if (request.signal?.aborted) {
@@ -267,7 +257,6 @@ export class SubagentManager {
         this.children.delete(childId);
         this.queues.delete(childId);
         this.allSummaries.set(childId, child.getSummary());
-        this.spawnedCount = Math.max(0, this.spawnedCount - 1);
         throw new Error("Spawn aborted.");
       }
 
@@ -282,7 +271,6 @@ export class SubagentManager {
             this.children.delete(childId);
             this.queues.delete(childId);
             this.allSummaries.set(childId, child.getSummary());
-            this.spawnedCount = Math.max(0, this.spawnedCount - 1);
           }
           throw err;
         } finally {

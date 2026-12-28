@@ -6,13 +6,11 @@
 export const DEFAULT_MODEL = "inherit";
 export const DEFAULT_THINKING = "inherit";
 export const DEFAULT_MAX_CONCURRENCY = 2;
-export const DEFAULT_MAX_CHILDREN = 8;
 export const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 export const MIN_TIMEOUT_MS = 10_000;
 export const MAX_TIMEOUT_MS = 60 * 60 * 1000;
 export const MAX_ALLOWED_CONCURRENCY = 8;
-export const MAX_ALLOWED_CHILDREN = 32;
 
 export const KILL_GRACE_MS = 2_000;
 export const CANCEL_GRACE_MS = 500;
@@ -37,8 +35,6 @@ export const ENV_BIN = "PI_ORCHESTRATOR_BIN";
 export const ENV_MODEL = "PI_ORCHESTRATOR_MODEL";
 export const ENV_THINKING = "PI_ORCHESTRATOR_THINKING";
 export const ENV_MAX_CONCURRENCY = "PI_ORCHESTRATOR_MAX_CONCURRENCY";
-export const ENV_MAX_RUNS = "PI_ORCHESTRATOR_MAX_RUNS";
-export const ENV_MAX_CHILDREN = "PI_ORCHESTRATOR_MAX_CHILDREN"; // legacy alias
 export const ENV_TIMEOUT_MS = "PI_ORCHESTRATOR_TIMEOUT_MS";
 export const ENV_DEBUG_DIR = "PI_ORCHESTRATOR_DEBUG_DIR";
 export const ENV_CHILD_GUIDELINES = "PI_ORCHESTRATOR_CHILD_GUIDELINES";

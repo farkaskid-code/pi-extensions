@@ -247,12 +247,17 @@ describe("SubagentManager", () => {
     expect(result.event?.type).toBe("completed");
   });
 
-  it("enforces maxChildren", async () => {
-    const { manager } = makeManager({ maxChildren: 1 });
+  it("allows sequential spawns beyond any total-run limit", async () => {
+    const { manager, children } = makeManager();
     await manager.spawn({ task: "one" });
-    await expect(manager.spawn({ task: "two" })).rejects.toThrow(
-      /Run limit reached/,
-    );
+    children[0].complete("done");
+    await manager.waitForEvent();
+    const second = await manager.spawn({ task: "two" });
+    expect(second.childId).toBe("s2");
+    children[1].complete("done");
+    await manager.waitForEvent();
+    const third = await manager.spawn({ task: "three" });
+    expect(third.childId).toBe("s3");
   });
 
   it("cancels a child and removes it from the registry", async () => {
@@ -414,8 +419,8 @@ describe("SubagentManager", () => {
     expect(children[0].getStatus()).toBe("cancelled");
   });
 
-  it("does not consume maxChildren when a spawn is aborted after start", async () => {
-    const { manager, children } = makeManager({ maxChildren: 1 });
+  it("allows a spawn after a spawn aborted after start", async () => {
+    const { manager, children } = makeManager();
     const controller = new AbortController();
     const spawn = manager.spawn({ task: "slow-start", signal: controller.signal });
     setTimeout(() => controller.abort(), 5);
@@ -425,8 +430,8 @@ describe("SubagentManager", () => {
     expect(second.childId).toBe("s2");
   });
 
-  it("does not consume maxChildren when a serial wait is aborted", async () => {
-    const { manager, children } = makeManager({ serial: true, maxChildren: 1 }, true);
+  it("allows a spawn after a serial wait is aborted", async () => {
+    const { manager, children } = makeManager({ serial: true }, true);
     const controller = new AbortController();
     const spawn = manager.spawn({ task: "work", signal: controller.signal });
     setTimeout(() => controller.abort(), 10);

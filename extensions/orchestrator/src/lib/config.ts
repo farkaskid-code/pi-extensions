@@ -5,20 +5,16 @@
 
 import { join } from "node:path";
 import {
-  DEFAULT_MAX_CHILDREN,
   DEFAULT_MAX_CONCURRENCY,
   DEFAULT_MODEL,
   DEFAULT_THINKING,
   DEFAULT_TIMEOUT_MS,
   ENV_DEBUG_DIR,
-  ENV_MAX_CHILDREN,
   ENV_MAX_CONCURRENCY,
-  ENV_MAX_RUNS,
   ENV_MODEL,
   ENV_SERIAL,
   ENV_THINKING,
   ENV_TIMEOUT_MS,
-  MAX_ALLOWED_CHILDREN,
   MAX_ALLOWED_CONCURRENCY,
   MAX_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
@@ -41,7 +37,6 @@ export interface OrchestratorConfigPatch {
   model?: string;
   thinking?: ThinkingSetting;
   maxConcurrency?: number;
-  maxChildren?: number;
   timeoutMs?: number;
   serial?: boolean;
   defaultEnabled?: boolean;
@@ -54,7 +49,6 @@ export interface OrchestratorConfig {
   /** Thinking level for runs, or `"inherit"` to reuse the parent's level. */
   thinking: ThinkingSetting;
   maxConcurrency: number;
-  maxChildren: number;
   timeoutMs: number;
   serial: boolean;
   defaultEnabled: boolean;
@@ -90,7 +84,6 @@ export const DEFAULT_CONFIG: OrchestratorConfig = {
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
   maxConcurrency: DEFAULT_MAX_CONCURRENCY,
-  maxChildren: DEFAULT_MAX_CHILDREN,
   timeoutMs: DEFAULT_TIMEOUT_MS,
   serial: false,
   defaultEnabled: false,
@@ -146,10 +139,6 @@ export function normalizeConfigPatch(raw: unknown): OrchestratorConfigPatch {
   const maxConcurrency = clampInt(obj.maxConcurrency, 1, MAX_ALLOWED_CONCURRENCY);
   if (maxConcurrency !== undefined) patch.maxConcurrency = maxConcurrency;
 
-  // `maxRuns` is the current name; `maxChildren` is kept as a legacy alias.
-  const maxChildren = clampInt(obj.maxRuns ?? obj.maxChildren, 1, MAX_ALLOWED_CHILDREN);
-  if (maxChildren !== undefined) patch.maxChildren = maxChildren;
-
   const timeoutMs = clampInt(obj.timeoutMs, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (timeoutMs !== undefined) patch.timeoutMs = timeoutMs;
 
@@ -176,13 +165,6 @@ export function envConfigPatch(env: Record<string, string | undefined>): Orchest
   const maxConcurrency = parseIntEnv(env[ENV_MAX_CONCURRENCY], 1, MAX_ALLOWED_CONCURRENCY);
   if (maxConcurrency !== undefined) patch.maxConcurrency = maxConcurrency;
 
-  const maxChildren = parseIntEnv(
-    env[ENV_MAX_RUNS] ?? env[ENV_MAX_CHILDREN],
-    1,
-    MAX_ALLOWED_CHILDREN,
-  );
-  if (maxChildren !== undefined) patch.maxChildren = maxChildren;
-
   const timeoutMs = parseIntEnv(env[ENV_TIMEOUT_MS], MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
   if (timeoutMs !== undefined) patch.timeoutMs = timeoutMs;
 
@@ -206,7 +188,6 @@ export function mergeOrchestratorConfig(
     if (patch.model !== undefined) out.model = patch.model;
     if (patch.thinking !== undefined) out.thinking = patch.thinking;
     if (patch.maxConcurrency !== undefined) out.maxConcurrency = patch.maxConcurrency;
-    if (patch.maxChildren !== undefined) out.maxChildren = patch.maxChildren;
     if (patch.timeoutMs !== undefined) out.timeoutMs = patch.timeoutMs;
     if (patch.serial !== undefined) out.serial = patch.serial;
     if (patch.defaultEnabled !== undefined) out.defaultEnabled = patch.defaultEnabled;

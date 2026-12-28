@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- Orchestrator mode is now additive: enabling it adds `delegate`, `collect`, `reply`, `list`, `stop`, and `ask_user` alongside the normal work tools instead of replacing them, and the `tool_call` guard blocking work tools was removed.
+- Parent and worker prompts are now terse, high-level awareness of delegation (isolated contexts, context preservation, concurrency) rather than prescriptive workflows; no delegate-when/do-directly guidance.
+- Removed the session-wide total-run limit (`maxRuns`/`maxChildren` and `PI_ORCHESTRATOR_MAX_RUNS`/`PI_ORCHESTRATOR_MAX_CHILDREN`); only the concurrency limit (`maxConcurrency`) remains. Legacy values are ignored.
+- In parallel mode `collect` polls by default (bounded wait only when `timeoutMs` is given, capped at 30s) instead of waiting indefinitely; serial mode still waits.
+
 ## 0.17.0
 
 - Progress lines no longer include the tool count (`run (Qwen 4 · quick, 12s): bash`); the status row already shows it.

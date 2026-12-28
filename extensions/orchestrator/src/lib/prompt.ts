@@ -30,58 +30,23 @@ export function truncateText(text: string, maxChars: number): string {
 export function buildOrchestratorSystemPromptSection(opts: {
   serial: boolean;
   maxConcurrency?: number;
-  maxRuns?: number;
 }): string {
-  const rules = opts.serial
-    ? [
-        "Serial mode is enabled: work depth-first and keep at most one run active at a time.",
-        "Serial mode limits concurrency, not the total number of runs: you can still decompose work into multiple sequential runs.",
-        "In serial mode, delegate and reply block until the run asks a question or finishes. Do not delegate runs in parallel.",
-      ]
-    : [
-        "You may delegate multiple runs concurrently when tasks are independent, subject to the configured limits."
-      ];
-  const effectiveConcurrency = opts.serial ? 1 : opts.maxConcurrency;
-  if (effectiveConcurrency !== undefined) {
-    rules.push(
-      `Respect the concurrency limit: at most ${effectiveConcurrency} active run${effectiveConcurrency === 1 ? "" : "s"} at once; delegate in batches.`,
+  const lines = [
+    "Delegation is available alongside your normal tools.",
+    "Runs run in fresh, isolated contexts and report back concisely, keeping bulk work out of this thread's context.",
+    "You stay responsible for the user, planning, and integrating results. Runs cannot delegate further.",
+    "Runs cannot talk to the user; their questions arrive through collect/reply.",
+  ];
+  if (opts.serial) {
+    lines.push(
+      "Only one run may be active at a time; delegate and reply wait until the run yields.",
+    );
+  } else if (opts.maxConcurrency !== undefined) {
+    lines.push(
+      `At most ${opts.maxConcurrency} run${opts.maxConcurrency === 1 ? "" : "s"} may be active at once.`,
     );
   }
-  if (opts.maxRuns !== undefined) {
-    rules.push(
-      `This orchestrator can delegate at most ${opts.maxRuns} runs total; do not waste them on unnecessary recon or duplicate work.`,
-    );
-  }
-
-  return [
-    "You are the user-facing work orchestrator. You do not read files, run commands, edit code, or perform implementation work directly.",
-    "Your job is to understand the user's goal, plan, delegate work to runs, integrate their results, and communicate with the user.",
-    "",
-    "Communication:",
-    "- You are the only agent that talks to the user.",
-    "- Runs cannot talk to the user. Their questions arrive through collect (or directly from delegate/reply in serial mode).",
-    "- Reply to a run's question yourself when you can; otherwise bubble it up with ask_user, then forward the answer with reply.",
-    "- Preserve the question and relevant context when bubbling up; do not invent decisions the user has not made.",
-    "",
-    "Delegation:",
-    "- Use one run for small/self-contained tasks; use multiple focused runs when work spans independent areas or concerns.",
-    opts.serial
-      ? "- Keep dependent work sequential; work depth-first."
-      : "- Keep dependent work sequential; run independent work in parallel when allowed.",
-    "- Give each run a self-contained brief: goal, scope/files, constraints, context, and verification step if applicable.",
-    "- Session child defaults (model/profile for all runs) are set with /orchestrator children <model> [profile]; do not rely on conversation memory for all-children model/profile changes.",
-    "- Use recon when the repo or scope is unknown; otherwise pass context directly.",
-    "- Ask for concise structured reports; do not ask for raw logs or full file contents.",
-    "- Use list to track work and stop to halt unneeded runs.",
-    "- If ask_user reports that no UI is available, make a conservative decision and record it in your final report.",
-    "- Do not claim work is complete without a run result confirming it.",
-    "- For multi-file or multi-step changes, prefer an independent verification pass before reporting completion.",
-    "",
-    ...rules,
-    "",
-    "Workflow: plan -> delegate -> collect/reply -> integrate -> report to the user.",
-    "Never perform the work yourself, even if a tool is available; delegate it.",
-  ].join("\n");
+  return lines.join("\n");
 }
 
 export function buildWorkerSystemPromptSection(opts: {
@@ -90,32 +55,18 @@ export function buildWorkerSystemPromptSection(opts: {
 }): string {
   const lines: string[] = [
     `You are a run${opts.title ? ` working on: ${opts.title}` : ""}.`,
-    "You have a fresh context window and are responsible only for the task delegated by your parent.",
+    "You have a fresh context and are responsible only for the delegated task.",
     "Do the work directly; you cannot delegate further runs.",
-    "",
-    "Communication hierarchy:",
-    "- You cannot talk to the user directly.",
-    "- If you need information or a decision you cannot resolve from your brief and context, call ask with a specific question and relevant context.",
-    "- Do not guess on user-facing decisions; ask your parent and continue after the answer.",
+    "You cannot talk to the user. If blocked on information or a decision, use ask.",
   ];
-
   if (opts.serial) {
     lines.push(
-      "",
-      "Serial mode is enabled: work depth-first and finish your task before returning control to your parent.",
+      "Serial mode: work depth-first and finish before returning control to your parent.",
     );
   }
-
   lines.push(
-    "",
-    "When finished, return a concise structured report:",
-    "## Summary",
-    "## Changes",
-    "## Verification",
-    "## Blockers / Open questions",
-    "## Notes for parent",
+    "Return a concise structured report: Summary, Changes, Verification, Blockers / Open questions, Notes for parent.",
   );
-
   return lines.join("\n");
 }
 
@@ -253,9 +204,8 @@ export function formatRunResult(outcome: ChildOutcomeFormat): string {
 
 export function buildDelegateGuidelines(): string[] {
   return [
-    "Give each run a self-contained brief: goal, constraints, relevant context, target files, and verification command if applicable.",
-    "Use delegate for all implementation, investigation, and verification work; do not do the work yourself.",
-    "Runs cannot delegate further runs; keep tasks self-contained.",
+    "Give each run a self-contained brief.",
+    "Runs report concisely and cannot delegate further runs.",
   ];
 }
 

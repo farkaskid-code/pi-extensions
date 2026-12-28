@@ -15,14 +15,11 @@ import {
 } from "../extensions/orchestrator/src/lib/config.ts";
 import {
   ENV_DEBUG_DIR,
-  ENV_MAX_CHILDREN,
   ENV_MAX_CONCURRENCY,
-  ENV_MAX_RUNS,
   ENV_MODEL,
   ENV_SERIAL,
   ENV_THINKING,
   ENV_TIMEOUT_MS,
-  MAX_ALLOWED_CHILDREN,
   MAX_ALLOWED_CONCURRENCY,
   MAX_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
@@ -48,7 +45,6 @@ describe("normalizeConfigPatch", () => {
         model: " strata/qwen4 ",
         thinking: "xhigh",
         maxConcurrency: 0,
-        maxChildren: 999,
         timeoutMs: 100,
         serial: true,
         defaultEnabled: true,
@@ -58,7 +54,6 @@ describe("normalizeConfigPatch", () => {
       model: "strata/qwen4",
       thinking: "xhigh",
       maxConcurrency: 1,
-      maxChildren: MAX_ALLOWED_CHILDREN,
       timeoutMs: MIN_TIMEOUT_MS,
       serial: true,
       defaultEnabled: true,
@@ -76,15 +71,11 @@ describe("normalizeConfigPatch", () => {
     });
   });
 
-  it("accepts maxRuns and the legacy maxChildren alias", () => {
-    expect(normalizeConfigPatch({ maxRuns: 3 })).toEqual({ maxChildren: 3 });
-    expect(normalizeConfigPatch({ maxRuns: 3, maxChildren: 5 })).toEqual({
-      maxChildren: 3,
-    });
-    expect(envConfigPatch({ [ENV_MAX_RUNS]: "6" })).toEqual({ maxChildren: 6 });
-    expect(
-      envConfigPatch({ [ENV_MAX_RUNS]: "6", [ENV_MAX_CHILDREN]: "2" }),
-    ).toEqual({ maxChildren: 6 });
+  it("ignores legacy maxRuns/maxChildren total-run limits", () => {
+    expect(normalizeConfigPatch({ maxRuns: 3 })).toEqual({});
+    expect(normalizeConfigPatch({ maxChildren: 5 })).toEqual({});
+    expect(envConfigPatch({ PI_ORCHESTRATOR_MAX_RUNS: "6" })).toEqual({});
+    expect(envConfigPatch({ PI_ORCHESTRATOR_MAX_CHILDREN: "2" })).toEqual({});
   });
 });
 
@@ -112,7 +103,6 @@ describe("mergeOrchestratorConfig and env overrides", () => {
     expect(
       envConfigPatch({
         [ENV_MAX_CONCURRENCY]: "3",
-        [ENV_MAX_CHILDREN]: "4",
         [ENV_TIMEOUT_MS]: "120000",
         [ENV_SERIAL]: "on",
         [ENV_THINKING]: "low",
@@ -120,7 +110,6 @@ describe("mergeOrchestratorConfig and env overrides", () => {
       }),
     ).toEqual({
       maxConcurrency: 3,
-      maxChildren: 4,
       timeoutMs: 120000,
       serial: true,
       thinking: "low",

@@ -30,50 +30,29 @@ function snapshot(overrides: Partial<WorkerSnapshot> = {}): WorkerSnapshot {
 }
 
 describe("system prompt sections", () => {
-  it("describes the top-level orchestrator contract and serial rules", () => {
-    const parallel = buildOrchestratorSystemPromptSection({ serial: false });
-    expect(parallel).toContain("You are the user-facing work orchestrator");
-    expect(parallel).toContain("do not read files");
-    expect(parallel).toContain("only agent that talks to the user");
-    expect(parallel).toContain("ask_user");
-    expect(parallel).toContain("You may delegate multiple runs concurrently");
-    expect(parallel).toContain("Keep dependent work sequential; run independent work in parallel when allowed");
-    expect(parallel).toContain("Use recon when the repo or scope is unknown");
-    expect(parallel).toContain("Use one run for small/self-contained tasks");
-    expect(parallel).toContain("no UI is available");
-    expect(parallel).toContain("prefer an independent verification pass");
-    expect(parallel).toContain("/orchestrator children <model> [profile]");
+  it("describes delegation as a terse, high-level capability", () => {
+    const parallel = buildOrchestratorSystemPromptSection({ serial: false, maxConcurrency: 2 });
+    expect(parallel).toContain("Delegation is available alongside your normal tools.");
+    expect(parallel).toContain("fresh, isolated contexts");
+    expect(parallel).toContain("Runs cannot delegate further.");
+    expect(parallel).toContain("their questions arrive through collect/reply");
+    expect(parallel).toContain("At most 2 runs may be active at once.");
+    expect(parallel).not.toContain("do not read files");
+    expect(parallel).not.toContain("Never perform the work yourself");
+    expect(parallel).not.toContain("runs total");
 
-    const serial = buildOrchestratorSystemPromptSection({ serial: true });
-    expect(serial).toContain("Serial mode is enabled");
-    expect(serial).toContain("at most one run active");
-    expect(serial).toContain("delegate and reply block");
-    expect(serial).toContain("limits concurrency, not the total number of runs");
-    expect(serial).not.toContain("run independent work in parallel when allowed");
-
-    const serialLimited = buildOrchestratorSystemPromptSection({
-      serial: true,
-      maxConcurrency: 2,
-    });
-    expect(serialLimited).toContain("at most 1 active run at once");
-    expect(serialLimited).not.toContain("at most 2 active runs");
-
-    const limited = buildOrchestratorSystemPromptSection({
-      serial: false,
-      maxConcurrency: 2,
-      maxRuns: 8,
-    });
-    expect(limited).toContain("at most 2 active runs at once");
-    expect(limited).toContain("at most 8 runs total");
+    const serial = buildOrchestratorSystemPromptSection({ serial: true, maxConcurrency: 2 });
+    expect(serial).toContain("Only one run may be active at a time");
+    expect(serial).toContain("delegate and reply wait until the run yields");
+    expect(serial).not.toContain("At most 2 runs");
   });
 
   it("builds spawn and answer guidelines", () => {
+    expect(buildDelegateGuidelines().join(" ")).toContain("self-contained brief");
     expect(buildDelegateGuidelines().join(" ")).toContain(
-      "do not do the work yourself",
+      "cannot delegate further runs",
     );
-    expect(buildDelegateGuidelines().join(" ")).toContain(
-      "Runs cannot delegate further runs",
-    );
+    expect(buildDelegateGuidelines().join(" ")).not.toContain("do not do the work yourself");
     expect(buildReplyGuidelines().join(" ")).toContain("ask_user");
   });
 
@@ -84,11 +63,11 @@ describe("system prompt sections", () => {
     });
     expect(worker).toContain("fix auth");
     expect(worker).toContain("cannot delegate further runs");
-    expect(worker).toContain("call ask with");
-    expect(worker).toContain("## Summary");
+    expect(worker).toContain("use ask");
+    expect(worker).toContain("Summary, Changes, Verification");
 
     const serial = buildWorkerSystemPromptSection({ serial: true });
-    expect(serial).toContain("Serial mode is enabled");
+    expect(serial).toContain("Serial mode: work depth-first");
   });
 
   it("exports a non-empty docs placeholder", () => {
