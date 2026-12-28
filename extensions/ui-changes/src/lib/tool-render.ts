@@ -180,8 +180,8 @@ export function buildToolStatus(
 	context: CompactToolContext,
 	text = getText(result),
 ): string {
-	// Orchestrator `delegate` carries {runId, status}, unlike the delegate extension's stats;
-	// render it with the orchestrator status mapping, not the delegate one.
+	// Orchestrator `delegate` carries {runId, status}; use the run status mapping
+	// when runId is present, falling back to the legacy delegate stats below otherwise.
 	if (toolName === "delegate" && parseRunDetails(result.details)?.runId !== undefined) {
 		return runStatusText(toolName, result, options, theme, context) ?? theme.fg("dim", "…");
 	}

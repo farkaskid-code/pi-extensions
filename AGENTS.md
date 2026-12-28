@@ -4,9 +4,9 @@ Guidance for coding agents working in this repo.
 
 ## What this is
 
-Seven Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
+Six Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
 
-The root `package.json` also carries a `pi.extensions` manifest pointing at eight one-line re-export shims directly under `extensions/` (`awareness.ts`, `delegate.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
+The root `package.json` also carries a `pi.extensions` manifest pointing at seven one-line re-export shims directly under `extensions/` (`awareness.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
 
 ## Rules
 
@@ -37,13 +37,8 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at eigh
 - Two independently toggleable extensions share one process pool via `src/pool.ts` (anchored on `globalThis` with `Symbol.for("pi-lsp-diag.pool.v1")`): `src/index.ts` (diagnostics, zero LLM tools) and `src/nav.ts` (one `lsp` tool: outline/definition/references/hover). The pool shuts its processes down only when the last holder releases it.
 - Pure nav logic (symbol lookup, outline/location/hover formatting) lives in `src/lib/nav.ts` and is unit-tested; changes to framing or process lifecycle are the risky area — test against a real language server, not mocks.
 
-### delegate
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `limits.ts`, `config.ts`, `config-io.ts`, `semaphore.ts`, `events.ts`, `prompt.ts`). Sibling imports use explicit `.ts` extensions.
-- Registers one `delegate` tool that spawns a headless `pi --mode json --no-session --offline` worker (`--approve` passed only when `ctx.isProjectTrusted()`).
-- Configured via `~/.pi/agent/delegate.json`, trusted `<cwd>/.pi/delegate.json`, and `PI_DELEGATE_*` env overrides (`model` including `"inherit"`, `thinking`, `maxDepth`, `maxConcurrency`, `timeoutMs`, optional `healthUrl`).
-- Recursion is bounded by `PI_DELEGATE_DEPTH` / `PI_DELEGATE_MAX_DEPTH`: leaf workers skip registering the tool at load time (zero prompt tokens inside subagents). Concurrency is bounded by an abort-aware `Semaphore`.
-
 ### orchestrator
+- Supersedes the removed `delegate` extension: use orchestrator's `delegate` tool instead of the former standalone worker delegation.
 - Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `child.ts`, `manager.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
 - Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it replaces active tools with orchestration tools and blocks direct work tools via `tool_call`.
 - Runs are flat, headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Run role/IPC config is passed via `PI_ORCHESTRATOR_*` env vars; runs cannot delegate further runs.
@@ -71,7 +66,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at eigh
 
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all seven extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), delegate (config, semaphore, prompt, events), orchestrator (config, prompt, events, IPC, manager state machine, fake-child end-to-end), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), orchestrator (config, prompt, events, IPC, manager state machine, fake-child end-to-end), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 
