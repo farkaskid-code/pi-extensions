@@ -2,7 +2,7 @@
 
 ## 0.10.0
 
-- Expanded tool output uses full terminal width (`reserve = 0`), keeps blank lines, and marks segment boundaries with dim `── output ──` / `── result ──` / `── stats ──` markers (bash and delegate). Content stays in `toolOutput`; error bodies are fully red. Collapsed previews are unchanged.
+- Expanded tool output uses full terminal width (`reserve = 0`), keeps blank lines, and separates the command/brief from the output with a blank line (bash and delegate, like `read`). Content stays in `toolOutput`; error bodies are fully red. Collapsed previews are unchanged.
 
 ## 0.9.0
 

@@ -277,10 +277,8 @@ export function buildToolOutput(
 ): Component {
 	const expandHint = context.keyHint("app.tools.expand", "to expand");
 	const rawLines = text.split("\n");
-	// All content stays in toolOutput; segment markers (dim) provide the visual structure.
 	const styleOutput = (line: string) =>
 		theme.fg("toolOutput", replaceTabs(line).replace(/\s+$/, ""));
-	const segmentMarker = (name: string) => theme.fg("dim", `── ${name} ──`);
 	// Output and expanded commands stop where the header's label stops, so the block reads as one column.
 	const output = (lines: string[]) =>
 		new CompactOutput(theme, lines, indent, reserve, options.expanded);
@@ -306,7 +304,7 @@ export function buildToolOutput(
 					const prompt = toolName === "powershell" ? "PS>" : "$";
 					const container = new Container();
 					container.addChild(commandLine(prompt, command));
-					container.addChild(output([segmentMarker("output")]));
+					container.addChild(output([""]));
 					container.addChild(output(preview));
 					return container;
 				}
@@ -335,7 +333,7 @@ export function buildToolOutput(
 					const prompt = toolName === "powershell" ? "PS>" : "$";
 					const container = new Container();
 					container.addChild(commandLine(prompt, command));
-					container.addChild(output([segmentMarker("output")]));
+					container.addChild(output([""]));
 					container.addChild(output(preview));
 					return container;
 				}
@@ -435,7 +433,7 @@ export function buildToolOutput(
 				const progress = formatDelegateProgress(text);
 				const stats = formatDelegateStats(details);
 				if (progress || stats || touched.length > 0) {
-					if (expandedLines.length > 0) expandedLines.push(segmentMarker("now"));
+					if (expandedLines.length > 0) expandedLines.push("");
 					if (progress) expandedLines.push(theme.fg("dim", "now:") + " " + styleOutput(progress));
 					if (stats) expandedLines.push(theme.fg("dim", stats));
 					for (const line of touched) expandedLines.push(theme.fg("dim", line));
@@ -449,9 +447,8 @@ export function buildToolOutput(
 			const styledResult = previewLines(theme, resultLines, true, expandHint, "start", (line) =>
 				line.startsWith("touched: ") ? theme.fg("dim", line) : styleOutput(line),
 			);
-			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push(segmentMarker("result"));
+			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push("");
 			expandedLines.push(...styledResult);
-			if (stats && expandedLines.length > 0) expandedLines.push(segmentMarker("stats"));
 			if (stats) expandedLines.push(theme.fg("dim", stats));
 			return new CompactOutput(theme, expandedLines, indent, 0, true);
 		}
