@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- Expanded tool output is now primary text (default foreground) instead of muted `toolOutput`, uses full terminal width (`reserve = 0`), keeps blank lines, and separates the command from the output with a blank line. Error bodies are fully red. Collapsed previews are unchanged.
+
 ## 0.9.0
 
 - The expanded stats line now includes compaction information when a run compacted: `compacted ×1 · 45k → 12k` (count, plus the last compaction's before/after token sizes when known).

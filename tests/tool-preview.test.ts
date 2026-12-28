@@ -31,6 +31,12 @@ describe("selectPreviewLines", () => {
 		expect(hidden).toBe(0);
 	});
 
+	it("keeps blank lines when expanded", () => {
+		const { shown, hidden } = selectPreviewLines(["a", "", "b"], true, "start");
+		expect(shown).toEqual(["a", "", "b"]);
+		expect(hidden).toBe(0);
+	});
+
 	it("caps expanded output at 200 lines", () => {
 		const { shown, hidden } = selectPreviewLines(lines(250), true, "start");
 		expect(shown).toHaveLength(200);

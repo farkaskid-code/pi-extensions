@@ -277,8 +277,12 @@ export function buildToolOutput(
 ): Component {
 	const expandHint = context.keyHint("app.tools.expand", "to expand");
 	const rawLines = text.split("\n");
+	// Expanded content is primary text (default foreground); dim/muted is reserved for metadata
+	// (stats, touched, hints, labels). Collapsed previews keep the muted toolOutput treatment.
 	const styleOutput = (line: string) =>
-		theme.fg("toolOutput", replaceTabs(line).replace(/\s+$/, ""));
+		options.expanded
+			? replaceTabs(line).replace(/\s+$/, "")
+			: theme.fg("toolOutput", replaceTabs(line).replace(/\s+$/, ""));
 	// Output and expanded commands stop where the header's label stops, so the block reads as one column.
 	const output = (lines: string[]) =>
 		new CompactOutput(theme, lines, indent, reserve, options.expanded);
@@ -296,10 +300,7 @@ export function buildToolOutput(
 				true,
 				expandHint,
 				"start",
-				(line, index) => {
-					const clean = replaceTabs(line).replace(/\s+$/, "");
-					return index === 0 ? theme.fg("error", clean) : theme.fg("toolOutput", clean);
-				},
+				(line) => theme.fg("error", replaceTabs(line).replace(/\s+$/, "")),
 			);
 			if (isShell) {
 				const command = stripAnsi(argString(context.args, "command"));
@@ -307,6 +308,7 @@ export function buildToolOutput(
 					const prompt = toolName === "powershell" ? "PS>" : "$";
 					const container = new Container();
 					container.addChild(commandLine(prompt, command));
+					container.addChild(output([""]));
 					container.addChild(output(preview));
 					return container;
 				}
@@ -335,6 +337,7 @@ export function buildToolOutput(
 					const prompt = toolName === "powershell" ? "PS>" : "$";
 					const container = new Container();
 					container.addChild(commandLine(prompt, command));
+					container.addChild(output([""]));
 					container.addChild(output(preview));
 					return container;
 				}
@@ -535,8 +538,8 @@ export function createCompactRenderers(toolName: string): ToolRenderers {
 			const status = buildToolStatus(toolName, result, options, theme, context, text);
 			state.header?.setRight(status);
 			setBashHeader();
-			// Align the output under the header's label rather than under its status.
-			const reserve = state.header?.rightWidth() ?? 0;
+			// Expanded bodies use the full terminal width (reserve 0); collapsed previews align under the header's label.
+			const reserve = options.expanded ? 0 : (state.header?.rightWidth() ?? 0);
 			const component = buildToolOutput(toolName, result, options, theme, context, indent, text, reserve);
 			state.cache = {
 				content: result.content,

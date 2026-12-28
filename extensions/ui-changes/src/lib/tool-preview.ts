@@ -42,7 +42,8 @@ export function selectPreviewLines(
 	} else {
 		for (let i = 0; i < lines.length; i++) {
 			const line = lines[i];
-			if (line.trim().length === 0) continue;
+			// Keep blank lines when expanded so paragraph structure survives; collapsed previews stay compact.
+			if (!expanded && line.trim().length === 0) continue;
 			if (shown.length < max) shown.push(line);
 			else {
 				if (hidden === 0) overflow = line;
