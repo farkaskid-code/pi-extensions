@@ -433,7 +433,7 @@ export function buildToolOutput(
 				const progress = formatDelegateProgress(text);
 				const stats = formatDelegateStats(details);
 				if (progress || stats || touched.length > 0) {
-					if (expandedLines.length > 0) expandedLines.push("");
+					if (expandedLines.length > 0) expandedLines.push(theme.fg("dim", "───"));
 					if (progress) expandedLines.push(theme.fg("dim", "now:") + " " + styleOutput(progress));
 					if (stats) expandedLines.push(theme.fg("dim", stats));
 					for (const line of touched) expandedLines.push(theme.fg("dim", line));
@@ -447,8 +447,9 @@ export function buildToolOutput(
 			const styledResult = previewLines(theme, resultLines, true, expandHint, "start", (line) =>
 				line.startsWith("touched: ") ? theme.fg("dim", line) : styleOutput(line),
 			);
-			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push("");
+			if (expandedLines.length > 0 && styledResult.length > 0) expandedLines.push(theme.fg("dim", "───"));
 			expandedLines.push(...styledResult);
+			if (stats && expandedLines.length > 0) expandedLines.push("");
 			if (stats) expandedLines.push(theme.fg("dim", stats));
 			return new CompactOutput(theme, expandedLines, indent, 0, true);
 		}
