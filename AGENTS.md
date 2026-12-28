@@ -40,7 +40,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 ### orchestrator
 - Supersedes the removed `delegate` extension: use orchestrator's `delegate` tool instead of the former standalone worker delegation.
 - Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `child.ts`, `manager.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
-- Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it replaces active tools with orchestration tools and blocks direct work tools via `tool_call`.
+- Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it adds orchestration tools alongside the normal work tools (no `tool_call` guard), so delegation is one capability among others. In parallel mode `collect` polls by default (bounded wait only when `timeoutMs` is given); serial mode keeps blocking `delegate`/`reply`/`collect` yield semantics. There is no session-wide total-run limit; only `maxConcurrency` bounds simultaneous runs.
 - Runs are flat, headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Run role/IPC config is passed via `PI_ORCHESTRATOR_*` env vars; runs cannot delegate further runs.
 - Question bubbling uses a per-run authenticated localhost TCP JSONL channel (`ask` in run, `collect`/`reply` in parent). Only the top-level agent has `ask_user`.
 - Serial mode (`serial: true`, `/orchestrator serial on|off`, `--orchestrator-serial`) forces one active run and blocking `delegate`/`reply` yield semantics for single-slot local inference. Parallel mode uses `maxConcurrency`; keep it at or below the number of server slots.

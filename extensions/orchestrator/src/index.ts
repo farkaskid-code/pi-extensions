@@ -466,7 +466,7 @@ export default function (pi: ExtensionAPI) {
         const serial = effectiveSerial(cfg);
         const waitTimeoutMs = serial
           ? params.timeoutMs
-          : params.timeoutMs === undefined
+          : params.timeoutMs === undefined || !Number.isFinite(params.timeoutMs)
             ? 0
             : Math.min(30_000, Math.max(0, params.timeoutMs));
         const m = getManager(ctx);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.0
+
+- Parallel `collect` now treats a non-finite `timeoutMs` as a poll (0) instead of an indefinite wait.
+
 ## 0.20.0
 
 - Fixed profile inheritance when the child model is `inherit` (config or per-delegate): profile resolution now falls back to the resolved model's default profile from `calibration-profiles.json` whenever no session child-default decision applies, instead of only when session defaults match the model. Guidelines and profile thinking level are passed to the run as before.
