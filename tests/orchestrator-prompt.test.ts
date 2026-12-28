@@ -34,6 +34,7 @@ describe("system prompt sections", () => {
     const parallel = buildOrchestratorSystemPromptSection({ serial: false, maxConcurrency: 2 });
     expect(parallel).toContain("Delegation is available alongside your normal tools.");
     expect(parallel).toContain("fresh, isolated contexts");
+    expect(parallel).toContain("Delegate when it would keep bulk work out of this thread's context.");
     expect(parallel).toContain("Runs cannot delegate further.");
     expect(parallel).toContain("their questions arrive through collect/reply");
     expect(parallel).toContain("At most 2 runs may be active at once.");

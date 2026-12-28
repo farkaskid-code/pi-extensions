@@ -34,8 +34,9 @@ export function buildOrchestratorSystemPromptSection(opts: {
   const lines = [
     "Delegation is available alongside your normal tools.",
     "Runs run in fresh, isolated contexts and report back concisely, keeping bulk work out of this thread's context.",
+    "Delegate when it would keep bulk work out of this thread's context.",
     "You stay responsible for the user, planning, and integrating results. Runs cannot delegate further.",
-    "Runs cannot talk to the user; their questions arrive through collect/reply.",
+    "Runs cannot talk to the user; their questions arrive through collect/reply."
   ];
   if (opts.serial) {
     lines.push(

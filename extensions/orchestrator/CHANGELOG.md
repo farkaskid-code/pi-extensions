@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0
+
+- Parent prompt gains a one-line delegation nudge: delegate when it would keep bulk work out of this thread's context.
+
 ## 0.18.0
 
 - Orchestrator mode is now additive: enabling it adds `delegate`, `collect`, `reply`, `list`, `stop`, and `ask_user` alongside the normal work tools instead of replacing them, and the `tool_call` guard blocking work tools was removed.
