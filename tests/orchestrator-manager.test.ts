@@ -195,7 +195,7 @@ describe("WorkerManager", () => {
     expect(manager.list()).toHaveLength(0);
   });
 
-  it("remembers the inherited context window per run, but not for explicit model overrides", async () => {
+  it("remembers the inherited context window per worker, but not for explicit model overrides", async () => {
     const { manager } = makeManager();
     const inherited = await manager.spawn({
       task: "inherited",
@@ -247,7 +247,7 @@ describe("WorkerManager", () => {
     expect(result.event?.type).toBe("completed");
   });
 
-  it("allows sequential spawns beyond any total-run limit", async () => {
+  it("allows sequential spawns beyond any total-worker limit", async () => {
     const { manager, workers } = makeManager();
     await manager.spawn({ task: "one" });
     workers[0].complete("done");

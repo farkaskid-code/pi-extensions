@@ -42,3 +42,5 @@ Or start enabled with `--orchestrator` / `--orchestrator-serial`.
   "defaultEnabled": false
 }
 ```
+
+Worker guidelines are passed via `PI_ORCHESTRATOR_WORKER_GUIDELINES`; the legacy `PI_ORCHESTRATOR_CHILD_GUIDELINES` is accepted as a fallback.
