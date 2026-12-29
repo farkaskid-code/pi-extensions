@@ -12,73 +12,6 @@ const RESULTS_DIR = path.join(HERE, "results");
 const ORCHESTRATOR_EXT = path.join(REPO, "extensions/orchestrator/src/index.ts");
 const DEFAULT_MODEL = "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs";
 
-const NOTES_PROMPT = `Implement tag support and tag-aware search across the notes app.
-
-Requirements:
-1. Notes may have a \`tags\` array of strings.
-   - Normalize tags by trimming, lowercasing, dropping empty strings, and deduplicating while preserving first-seen order.
-   - Reject non-string tags with TypeError.
-   - \`validateNoteInput\` should accept optional \`tags\` and return normalized tags (default []).
-   - \`createNote\` should include tags; \`updateNote\` should update tags when provided and preserve existing tags when omitted.
-2. Persistence:
-   - Existing version-1 data files contain notes without tags. Loading them must treat missing tags as [].
-   - Saving should write version 2 with tags.
-   - Existing data files must remain readable; no data loss.
-3. Service:
-   - \`addNote\`/\`updateNote\` pass tags through.
-   - \`listNotes({ tag, query })\` filters by tag (case-insensitive) and query (case-insensitive substring in title, body, or tags); both filters combine with AND.
-   - \`searchNotes(query)\` searches title, body, and tags.
-4. CLI:
-   - \`add\` and \`update\` accept \`--tags "a,b"\` (comma-separated).
-   - \`list\` accepts \`--tag <tag>\` and \`--query <text>\`.
-   - \`search <query>\` searches title, body, and tags.
-   - \`get\` output must include a line \`tags: <comma-separated tags or ->\`.
-   - \`list\` output should include tags where relevant (e.g. \`- <id> | <title> | tags: <tags or ->\`).
-5. Keep existing behavior and tests working. Add tests for the new behavior.`;
-
-const BEEFY_PROMPT = `Implement workflow states, assignments, labels, audit history, and v1→v2 persistence migration across the issue tracker.
-
-Requirements:
-1. Workflow states:
-   - Extend issue statuses to: open, in_progress, blocked, closed.
-   - Allowed transitions: open -> in_progress|blocked|closed; in_progress -> blocked|closed; blocked -> in_progress|closed; closed -> open.
-   - Add service method transition(id, toStatus, { actor }) that validates the transition and throws on invalid transitions or unknown states.
-   - Existing close/reopen behavior must keep working.
-2. Assignments:
-   - Issues have an assignee field (string or null, default null).
-   - Add service methods assign(id, assignee, { actor }) and unassign(id, { actor }).
-   - Trim assignee; empty/null unassigns; non-string assignee throws TypeError.
-3. Labels:
-   - Issues have a labels array of strings (default []).
-   - Normalize labels by trimming, lowercasing, dropping empty strings, and deduplicating while preserving first-seen order.
-   - Reject non-string labels with TypeError.
-   - Add service methods addLabel(id, label, { actor }) and removeLabel(id, label, { actor }).
-4. Audit history:
-   - Every create, update, transition, assign/unassign, and label add/remove appends an audit entry { id, issueId, action, actor, at, details }.
-   - Use these exact action names: created, updated, transitioned, assigned, unassigned, label_added, label_removed.
-   - Actor defaults to "system" when not provided.
-   - Add service method getHistory(issueId) returning entries in chronological order.
-5. Persistence:
-   - Existing version-1 data files contain issues without assignee/labels/audit. Loading them must default assignee to null, labels to [], and audit to [].
-   - Saving must write version 2 with issues (including assignee/labels), comments, and audit.
-   - Existing data files must remain readable; no data loss.
-6. Query/service filters:
-   - list({ status, assignee, label, priority, query, sort }) filters by status, assignee, label, priority, and query with AND semantics.
-   - query matches title, description, labels, and assignee (case-insensitive).
-   - search(query) uses the same query matching.
-7. CLI:
-   - list accepts --status, --assignee, --label, --priority, --query, --sort.
-   - show output must include lines: assignee: <value or -> and labels: <comma-separated or ->.
-   - Add commands: transition <id> <status> [--actor], assign <id> <assignee> [--actor], unassign <id> [--actor], label add <id> <label> [--actor], label remove <id> <label> [--actor], history <id>.
-   - history output must include action and actor.
-   - Keep existing commands and behavior working.
-8. Keep existing behavior and tests working. Add tests for the new behavior.
-
-Constraints:
-- Follow the existing code style and module layout.
-- Do not break existing tests or public API contracts.
-- Run the project's test suite before finishing.`;
-
 const BUGFIX_PROMPT = `Audit this repository for correctness, edge-case, security, and lifecycle bugs. Fix the issues you find without breaking existing behavior. Run the test suite before finishing.
 
 Requirements:
@@ -136,33 +69,12 @@ const REVIEW_SNAPSHOT_ENTRIES = [
 ];
 
 const SUITES = {
-  notes: {
-    taskDir: path.join(HERE, "task"),
-    hiddenFile: path.join(HERE, "hidden/feature.test.js"),
-    prompt: NOTES_PROMPT,
-    orchestratorConfig: {
-      maxConcurrency: 1,
-      maxChildren: 4,
-      timeoutMs: 1200000,
-    },
-  },
-  beefy: {
-    taskDir: path.join(HERE, "beefy/task"),
-    hiddenFile: path.join(HERE, "beefy/hidden/feature.test.js"),
-    prompt: BEEFY_PROMPT,
-    orchestratorConfig: {
-      maxConcurrency: 1,
-      maxChildren: 4,
-      timeoutMs: 1200000,
-    },
-  },
   bugfix: {
     taskDir: path.join(HERE, "bugfix/task"),
     hiddenFile: path.join(HERE, "bugfix/hidden/feature.test.js"),
     prompt: BUGFIX_PROMPT,
     orchestratorConfig: {
       maxConcurrency: 1,
-      maxChildren: 8,
       timeoutMs: 1200000,
     },
   },
@@ -172,7 +84,6 @@ const SUITES = {
     prompt: LONG_SESSION_PROMPT,
     orchestratorConfig: {
       maxConcurrency: 1,
-      maxChildren: 12,
       timeoutMs: 3600000,
     },
   },
@@ -181,7 +92,6 @@ const SUITES = {
     prompt: REVIEW_PROMPT,
     orchestratorConfig: {
       maxConcurrency: 2,
-      maxChildren: 12,
       timeoutMs: 3600000,
       serial: false,
     },
@@ -199,7 +109,7 @@ async function copyReviewSnapshot(dest) {
 
 function parseArgs(argv) {
   const opts = {
-    suite: "notes",
+    suite: "bugfix",
     arm: "single",
     seed: 1,
     model: DEFAULT_MODEL,
