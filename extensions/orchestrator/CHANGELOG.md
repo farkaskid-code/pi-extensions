@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.0
+
+- `delegate` progress lines no longer include elapsed time (`worker (Qwen 4 · quick): edit src/a.ts`); streamed progress updates now carry `elapsedMs` in their details so the TUI status row can show elapsed time instead.
+
 ## 0.22.0
 
 - Renamed children/runs to workers throughout the user-facing surface: parent/worker prompts are now terse and high-level (isolated tasks delegated to workers in fresh contexts; planning, decisions, and integration stay in the parent), result/list/progress formatting uses `worker`/`Started worker`/`No active workers`, and `Child*`/`SubagentManager` identifiers became `Worker*`/`WorkerManager` (worker IDs remain `s1`, `s2`, …).

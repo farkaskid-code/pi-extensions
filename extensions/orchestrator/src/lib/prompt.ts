@@ -111,15 +111,13 @@ export function formatProgressLine(
   model: string | undefined,
   modelDisplayName: string | undefined,
   profile: string | undefined,
-  elapsedMs: number,
   snap: WorkerSnapshot,
 ): string {
   const label = modelDisplayName ?? shortModelName(model);
   const profilePart = profile ? ` · ${profile}` : "";
-  const secs = Math.max(0, Math.round(elapsedMs / 1000));
   const activity = snap.lastTool ? `: ${snap.lastTool}` : ": starting…";
-  // Tool count is shown in the status row, not the progress line.
-  return `worker (${label}${profilePart}, ${secs}s)${activity}`;
+  // Tool count and elapsed time are shown in the status row, not the progress line.
+  return `worker (${label}${profilePart})${activity}`;
 }
 
 export interface WorkerOutcomeFormat {

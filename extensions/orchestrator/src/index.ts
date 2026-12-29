@@ -364,7 +364,7 @@ export default function (pi: ExtensionAPI) {
         const contextWindow = contextWindowForWorker(modelForProgress, ctx.model);
         let lastUpdate = 0;
         const onProgress = onUpdate
-          ? (snap: Parameters<typeof formatProgressLine>[4], elapsedMs: number, profile?: string) => {
+          ? (snap: Parameters<typeof formatProgressLine>[3], elapsedMs: number, profile?: string) => {
               const now = Date.now();
               if (now - lastUpdate < 400) return;
               lastUpdate = now;
@@ -373,7 +373,7 @@ export default function (pi: ExtensionAPI) {
                   content: [
                     {
                       type: "text",
-                      text: formatProgressLine(modelForProgress, modelDisplayName, profile, elapsedMs, snap),
+                      text: formatProgressLine(modelForProgress, modelDisplayName, profile, snap),
                     },
                   ],
                   details: {
@@ -390,6 +390,7 @@ export default function (pi: ExtensionAPI) {
                     compactions: snap.compactions,
                     ...(snap.lastCompaction ? { lastCompaction: snap.lastCompaction } : {}),
                     ...(contextWindow ? { contextWindow } : {}),
+                    elapsedMs,
                   },
                 });
               } catch {

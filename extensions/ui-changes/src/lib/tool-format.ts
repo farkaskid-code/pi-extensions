@@ -494,7 +494,7 @@ export function runStatus(toolName: string, details: RunDetails | undefined, dur
 	return { label: `✓${parts ? ` ${parts}` : ""}`, kind: "success" };
 }
 
-/** The live activity a streamed progress line carries after its `(model, 12s)` prefix. */
+/** The live activity a streamed progress line carries after its `(model)` prefix. */
 export function formatDelegateActivity(text: string): string {
 	const line = sanitizeLine(text);
 	const marker = line.indexOf("): ");

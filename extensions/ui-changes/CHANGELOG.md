@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- Live `delegate` status while a worker is running now uses the accent color (`3 tools · 12.0s`, sourced from `details.elapsedMs`), instead of dim, so elapsed time is shown in the right-hand header status rather than the progress line. `queued` stays dim; completed/error/warning statuses are unchanged.
+
 ## 0.13.0
 
 - `delegate` progress lines no longer repeat the tool count (already in the status row), and the expanded `now:` line shows only the current activity, since `worker:` already carries the model and profile.

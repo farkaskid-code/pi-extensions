@@ -201,6 +201,7 @@ export function buildToolStatus(
 		if (options.isPartial) {
 			if (details?.status === "queued") return theme.fg("dim", "queued");
 			const live = [tools, elapsed].filter(Boolean).join(" · ");
+			if (details?.status === "running") return theme.fg("accent", live || "…");
 			return theme.fg("dim", live || "…");
 		}
 		const status = details?.status;
