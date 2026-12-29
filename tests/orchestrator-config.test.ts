@@ -8,10 +8,10 @@ import {
   mergeOrchestratorConfig,
   normalizeConfigPatch,
   parseSerialEnv,
-  contextWindowForChild,
+  contextWindowForWorker,
   resolveModel,
-  resolveModelForChild,
-  resolveThinkingForChild,
+  resolveModelForWorker,
+  resolveThinkingForWorker,
 } from "../extensions/orchestrator/src/lib/config.ts";
 import {
   ENV_DEBUG_DIR,
@@ -71,9 +71,9 @@ describe("normalizeConfigPatch", () => {
     });
   });
 
-  it("ignores legacy maxRuns/maxChildren total-run limits", () => {
+  it("ignores legacy maxRuns/maxWorkers total-run limits", () => {
     expect(normalizeConfigPatch({ maxRuns: 3 })).toEqual({});
-    expect(normalizeConfigPatch({ maxChildren: 5 })).toEqual({});
+    expect(normalizeConfigPatch({ maxWorkers: 5 })).toEqual({});
     expect(envConfigPatch({ PI_ORCHESTRATOR_MAX_RUNS: "6" })).toEqual({});
     expect(envConfigPatch({ PI_ORCHESTRATOR_MAX_CHILDREN: "2" })).toEqual({});
   });
@@ -136,37 +136,37 @@ describe("serial, model, and thinking resolution", () => {
 
   it("honors explicit override, then configured model", () => {
     const config = mergeOrchestratorConfig({ model: "default/model" });
-    expect(resolveModelForChild(config, undefined, { provider: "p", id: "m" })).toBe(
+    expect(resolveModelForWorker(config, undefined, { provider: "p", id: "m" })).toBe(
       "default/model",
     );
-    expect(resolveModelForChild(config, "override/model", { provider: "p", id: "m" })).toBe(
+    expect(resolveModelForWorker(config, "override/model", { provider: "p", id: "m" })).toBe(
       "override/model",
     );
     expect(
-      resolveModelForChild(mergeOrchestratorConfig({ model: "inherit" }), undefined, {
+      resolveModelForWorker(mergeOrchestratorConfig({ model: "inherit" }), undefined, {
         provider: "p",
         id: "m",
       }),
     ).toBe("p/m");
   });
 
-  it("contextWindowForChild only returns the window for the inherited model", () => {
+  it("contextWindowForWorker only returns the window for the inherited model", () => {
     const active = { provider: "p", id: "m", contextWindow: 200000 };
-    expect(contextWindowForChild("p/m", active)).toBe(200000);
-    expect(contextWindowForChild("m", active)).toBe(200000);
-    expect(contextWindowForChild("other/model", active)).toBeUndefined();
-    expect(contextWindowForChild(undefined, active)).toBeUndefined();
-    expect(contextWindowForChild("p/m", { provider: "p", id: "m", contextWindow: 0 })).toBeUndefined();
+    expect(contextWindowForWorker("p/m", active)).toBe(200000);
+    expect(contextWindowForWorker("m", active)).toBe(200000);
+    expect(contextWindowForWorker("other/model", active)).toBeUndefined();
+    expect(contextWindowForWorker(undefined, active)).toBeUndefined();
+    expect(contextWindowForWorker("p/m", { provider: "p", id: "m", contextWindow: 0 })).toBeUndefined();
   });
 
   it("honors explicit thinking override, then configured thinking", () => {
     const config = mergeOrchestratorConfig({ thinking: "inherit" });
-    expect(resolveThinkingForChild(config, undefined, "medium")).toBe("medium");
-    expect(resolveThinkingForChild(config, "xhigh", "medium")).toBe("xhigh");
-    expect(resolveThinkingForChild(config, undefined, undefined)).toBeUndefined();
+    expect(resolveThinkingForWorker(config, undefined, "medium")).toBe("medium");
+    expect(resolveThinkingForWorker(config, "xhigh", "medium")).toBe("xhigh");
+    expect(resolveThinkingForWorker(config, undefined, undefined)).toBeUndefined();
 
     const fixed = mergeOrchestratorConfig({ thinking: "low" });
-    expect(resolveThinkingForChild(fixed, undefined, "medium")).toBe("low");
+    expect(resolveThinkingForWorker(fixed, undefined, "medium")).toBe("low");
   });
 
   it("expands leading ~ in paths", () => {

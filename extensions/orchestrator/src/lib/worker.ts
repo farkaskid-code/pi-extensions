@@ -1,5 +1,5 @@
 /**
- * ChildAgent: one headless Pi subagent process plus its parent-side IPC server,
+ * WorkerAgent: one headless Pi worker process plus its parent-side IPC server,
  * event stream, timeout, and question/answer state.
  */
 
@@ -17,7 +17,8 @@ import {
   ENV_SERIAL,
   ENV_TITLE,
   ENV_TOKEN,
-  ENV_CHILD_GUIDELINES,
+  ENV_LEGACY_WORKER_GUIDELINES,
+  ENV_WORKER_GUIDELINES,
   ENV_BIN,
   KILL_GRACE_MS,
   MAX_STDERR_CHARS,
@@ -27,17 +28,17 @@ import {
   type QuestionPayload,
   type QuestionServer,
 } from "./ipc.ts";
-import { buildChildPrompt, formatRunResult } from "./prompt.ts";
+import { buildWorkerPrompt, formatWorkerResult } from "./prompt.ts";
 import type {
-  ChildEvent,
-  ChildQuestion,
-  ChildResult,
-  ChildStatus,
-  ChildSummary,
+  WorkerEvent,
+  WorkerQuestion,
+  WorkerResult,
+  WorkerStatus,
+  WorkerSummary,
 } from "./types.ts";
 
-export interface ChildAgentOptions {
-  childId: string;
+export interface WorkerAgentOptions {
+  workerId: string;
   title?: string;
   serial: boolean;
   task: string;
@@ -54,7 +55,7 @@ export interface ChildAgentOptions {
   timeoutMs: number;
   extensionPath: string;
   debugDir?: string;
-  onEvent: (event: ChildEvent) => void;
+  onEvent: (event: WorkerEvent) => void;
   onProgress?: (snapshot: WorkerSnapshot, elapsedMs: number, profile?: string) => void;
 }
 
@@ -88,17 +89,17 @@ function terminateProcess(proc: ChildProcess, detached: boolean): void {
   timer.unref?.();
 }
 
-export class ChildAgent {
-  readonly childId: string;
-  private readonly options: ChildAgentOptions;
-  private status: ChildStatus = "running";
+export class WorkerAgent {
+  readonly workerId: string;
+  private readonly options: WorkerAgentOptions;
+  private status: WorkerStatus = "running";
   private proc: ChildProcess | undefined;
   private detached = false;
   private server: QuestionServer | undefined;
   private readonly stream = new WorkerEventStream();
   private stderr = "";
   private readonly startedAt = Date.now();
-  private readonly pendingQuestions = new Map<string, ChildQuestion>();
+  private readonly pendingQuestions = new Map<string, WorkerQuestion>();
   private timeoutRemainingMs: number;
   private timeoutStartedAt: number | undefined;
   private timeoutTimer: NodeJS.Timeout | undefined;
@@ -111,24 +112,24 @@ export class ChildAgent {
   private debugOut: WriteStream | undefined;
   private debugErr: WriteStream | undefined;
   private debugEvents: WriteStream | undefined;
-  private resolveTerminal!: (result: ChildResult) => void;
-  private readonly terminalPromise: Promise<ChildResult>;
+  private resolveTerminal!: (result: WorkerResult) => void;
+  private readonly terminalPromise: Promise<WorkerResult>;
 
-  constructor(options: ChildAgentOptions) {
+  constructor(options: WorkerAgentOptions) {
     this.options = options;
-    this.childId = options.childId;
+    this.workerId = options.workerId;
     this.onProgress = options.onProgress;
     this.timeoutRemainingMs = options.timeoutMs;
-    this.terminalPromise = new Promise<ChildResult>((resolve) => {
+    this.terminalPromise = new Promise<WorkerResult>((resolve) => {
       this.resolveTerminal = resolve;
     });
   }
 
-  get terminal(): Promise<ChildResult> {
+  get terminal(): Promise<WorkerResult> {
     return this.terminalPromise;
   }
 
-  getStatus(): ChildStatus {
+  getStatus(): WorkerStatus {
     return this.status;
   }
 
@@ -138,7 +139,7 @@ export class ChildAgent {
     this.onProgress = callback;
   }
 
-  getPendingQuestions(): ChildQuestion[] {
+  getPendingQuestions(): WorkerQuestion[] {
     return [...this.pendingQuestions.values()];
   }
 
@@ -146,11 +147,11 @@ export class ChildAgent {
     return Date.now() - this.startedAt;
   }
 
-  getSummary(): ChildSummary {
+  getSummary(): WorkerSummary {
     const snap = this.stream.snapshot();
-    const pending = this.pendingQuestions.values().next().value as ChildQuestion | undefined;
+    const pending = this.pendingQuestions.values().next().value as WorkerQuestion | undefined;
     return {
-      childId: this.options.childId,
+      workerId: this.options.workerId,
       ...(this.options.title ? { title: this.options.title } : {}),
       status: this.status,
       elapsedMs: this.getElapsedMs(),
@@ -180,7 +181,7 @@ export class ChildAgent {
     }
 
     try {
-      const prompt = buildChildPrompt({
+      const prompt = buildWorkerPrompt({
         task: this.options.task,
         context: this.options.context,
         files: this.options.files,
@@ -201,26 +202,27 @@ export class ChildAgent {
       if (this.options.model) args.push("--model", this.options.model);
       if (this.options.thinking) args.push("--thinking", this.options.thinking);
 
-      const childEnv: NodeJS.ProcessEnv = {
+      const workerEnv: NodeJS.ProcessEnv = {
         ...process.env,
         [ENV_ROLE]: "worker",
         [ENV_SERIAL]: this.options.serial ? "1" : "0",
         [ENV_IPC]: this.server.address,
         [ENV_TOKEN]: token,
       };
-      if (this.options.title) childEnv[ENV_TITLE] = this.options.title;
-      else delete childEnv[ENV_TITLE];
-      if (this.options.guidelines?.trim()) childEnv[ENV_CHILD_GUIDELINES] = this.options.guidelines.trim();
-      else delete childEnv[ENV_CHILD_GUIDELINES];
-      delete childEnv.PI_SESSION_FILE;
-      delete childEnv.PI_SESSION_ID;
+      if (this.options.title) workerEnv[ENV_TITLE] = this.options.title;
+      else delete workerEnv[ENV_TITLE];
+      if (this.options.guidelines?.trim()) workerEnv[ENV_WORKER_GUIDELINES] = this.options.guidelines.trim();
+      else delete workerEnv[ENV_WORKER_GUIDELINES];
+      delete workerEnv[ENV_LEGACY_WORKER_GUIDELINES];
+      delete workerEnv.PI_SESSION_FILE;
+      delete workerEnv.PI_SESSION_ID;
 
       args.push("--print", "--", prompt);
 
       const bin = process.env[ENV_BIN]?.trim() || "pi";
       this.detached = process.platform !== "win32";
 
-      await this.setupDebug(args, childEnv, token);
+      await this.setupDebug(args, workerEnv, token);
       if (this.finished || this.cancelled) {
         this.closeDebug();
         await this.server.close().catch(() => {});
@@ -231,7 +233,7 @@ export class ChildAgent {
       try {
         proc = spawn(bin, args, {
           cwd: this.options.cwd,
-          env: childEnv,
+          env: workerEnv,
           stdio: ["ignore", "pipe", "pipe"],
           detached: this.detached,
         });
@@ -302,7 +304,7 @@ export class ChildAgent {
     return true;
   }
 
-  async cancel(reason?: string): Promise<ChildResult> {
+  async cancel(reason?: string): Promise<WorkerResult> {
     if (this.finished) return this.terminalPromise;
     this.cancelled = true;
     if (this.timeoutTimer) {
@@ -313,7 +315,7 @@ export class ChildAgent {
     this.debugEvent({ type: "cancel", reason });
     this.server?.sendCancel(reason);
     if (this.proc && !isProcessExited(this.proc)) {
-      // Give the child a short grace period to exit after the IPC cancel,
+      // Give the worker a short grace period to exit after the IPC cancel,
       // then escalate to SIGTERM/SIGKILL.
       if (this.cancelTimer) {
         clearTimeout(this.cancelTimer);
@@ -335,14 +337,14 @@ export class ChildAgent {
 
   async dispose(): Promise<void> {
     if (!this.finished) {
-      await this.cancel("Parent stopped run");
+      await this.cancel("Parent stopped worker");
     }
     await this.server?.close().catch(() => {});
   }
 
   private handleQuestion(payload: QuestionPayload): void {
     if (this.finished || this.timedOut || this.cancelled) return;
-    const question: ChildQuestion = {
+    const question: WorkerQuestion = {
       id: payload.id,
       question: payload.question,
       ...(payload.context ? { context: payload.context } : {}),
@@ -360,7 +362,7 @@ export class ChildAgent {
     });
     this.options.onEvent({
       type: "question",
-      childId: this.options.childId,
+      workerId: this.options.workerId,
       ...(this.options.title ? { title: this.options.title } : {}),
       question,
     });
@@ -374,7 +376,7 @@ export class ChildAgent {
     try {
       this.onProgress(this.stream.snapshot(), this.getElapsedMs(), this.options.profile);
     } catch {
-      // Progress callbacks must never break the child lifecycle.
+      // Progress callbacks must never break the worker lifecycle.
     }
   }
 
@@ -427,16 +429,16 @@ export class ChildAgent {
 
   private async setupDebug(
     args: string[],
-    childEnv: NodeJS.ProcessEnv,
+    workerEnv: NodeJS.ProcessEnv,
     token: string,
   ): Promise<void> {
     const dir = this.options.debugDir?.trim();
     if (!dir) return;
     try {
       await mkdir(dir, { recursive: true });
-      const safeId = this.options.childId.replace(/[^A-Za-z0-9._-]/g, "_");
+      const safeId = this.options.workerId.replace(/[^A-Za-z0-9._-]/g, "_");
       const meta = {
-        childId: this.options.childId,
+        workerId: this.options.workerId,
         title: this.options.title,
         serial: this.options.serial,
         model: this.options.model,
@@ -445,10 +447,10 @@ export class ChildAgent {
         cwd: this.options.cwd,
         args,
         env: {
-          [ENV_ROLE]: childEnv[ENV_ROLE],
-          [ENV_SERIAL]: childEnv[ENV_SERIAL],
-          [ENV_TITLE]: childEnv[ENV_TITLE],
-          [ENV_IPC]: childEnv[ENV_IPC],
+          [ENV_ROLE]: workerEnv[ENV_ROLE],
+          [ENV_SERIAL]: workerEnv[ENV_SERIAL],
+          [ENV_TITLE]: workerEnv[ENV_TITLE],
+          [ENV_IPC]: workerEnv[ENV_IPC],
           [ENV_TOKEN]: token ? "[redacted]" : undefined,
         },
       };
@@ -461,7 +463,7 @@ export class ChildAgent {
       this.debugEvents.on("error", () => {});
       this.debugEvent({
         type: "spawn",
-        childId: this.options.childId,
+        workerId: this.options.workerId,
         title: this.options.title,
         model: this.options.model,
         thinking: this.options.thinking,
@@ -494,7 +496,7 @@ export class ChildAgent {
   private finishFromExit(exitCode: number | null): void {
     if (this.finished) return;
     const snap = this.stream.snapshot();
-    const status: ChildStatus = this.cancelled
+    const status: WorkerStatus = this.cancelled
       ? "cancelled"
       : this.timedOut
         ? "timeout"
@@ -504,7 +506,7 @@ export class ChildAgent {
     this.finish(status, exitCode);
   }
 
-  private finish(status: ChildStatus, exitCode: number | null): void {
+  private finish(status: WorkerStatus, exitCode: number | null): void {
     if (this.finished) return;
     this.finished = true;
     this.status = status;
@@ -521,8 +523,8 @@ export class ChildAgent {
 
     const snap = this.stream.snapshot();
     const elapsedMs = this.getElapsedMs();
-    const text = formatRunResult({
-      childId: this.options.childId,
+    const text = formatWorkerResult({
+      workerId: this.options.workerId,
       title: this.options.title,
       model: this.options.model,
       modelDisplayName: this.options.modelDisplayName,
@@ -537,11 +539,11 @@ export class ChildAgent {
     const error =
       snap.errorMessage ??
       (status === "failed"
-        ? this.stderr.trim() || `Run exited with code ${exitCode ?? "null"}`
+        ? this.stderr.trim() || `Worker exited with code ${exitCode ?? "null"}`
         : undefined);
 
-    const result: ChildResult = {
-      childId: this.options.childId,
+    const result: WorkerResult = {
+      workerId: this.options.workerId,
       ...(this.options.title ? { title: this.options.title } : {}),
       status,
       text,
@@ -578,7 +580,7 @@ export class ChildAgent {
     if (status === "completed" || status === "failed" || status === "timeout" || status === "cancelled") {
       this.options.onEvent({
         type: status,
-        childId: this.options.childId,
+        workerId: this.options.workerId,
         ...(this.options.title ? { title: this.options.title } : {}),
         result,
       });

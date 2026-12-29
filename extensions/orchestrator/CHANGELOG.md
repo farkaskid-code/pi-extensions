@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.0
+
+- Renamed children/runs to workers throughout the user-facing surface: parent/worker prompts are now terse and high-level (isolated tasks delegated to workers in fresh contexts; planning, decisions, and integration stay in the parent), result/list/progress formatting uses `worker`/`Started worker`/`No active workers`, and `Child*`/`SubagentManager` identifiers became `Worker*`/`WorkerManager` (worker IDs remain `s1`, `s2`, …).
+- `/orchestrator children` is renamed to `/orchestrator worker` (persisted `workerDefaults`); the legacy `children` subcommand and persisted `childDefaults` are accepted as fallbacks for one release, and `PI_ORCHESTRATOR_WORKER_GUIDELINES` supersedes legacy `PI_ORCHESTRATOR_CHILD_GUIDELINES`.
+
 ## 0.21.0
 
 - Parallel `collect` now treats a non-finite `timeoutMs` as a poll (0) instead of an indefinite wait.

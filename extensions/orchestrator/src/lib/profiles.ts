@@ -1,7 +1,7 @@
 /**
- * Calibration-profile lookup for session child defaults. The parent resolves
+ * Calibration-profile lookup for session worker defaults. The parent resolves
  * profiles from `calibration-profiles.json` (the same file prompt-calibration
- * uses); the child itself never loads prompt-calibration.
+ * uses); the worker itself never loads prompt-calibration.
  */
 
 import { readFile } from "node:fs/promises";
@@ -25,7 +25,7 @@ export interface ProfilesFile {
   models: Record<string, ModelProfiles>;
 }
 
-export interface ResolvedChildProfile {
+export interface ResolvedWorkerProfile {
   profileName?: string;
   guidelines?: string;
   thinkingLevel?: ThinkingLevel;
@@ -129,7 +129,7 @@ export function resolveProfile(
   file: ProfilesFile,
   model: string,
   profile?: string | null,
-): ResolvedChildProfile {
+): ResolvedWorkerProfile {
   if (profile === null) return {};
   const modelProfiles = getModelProfiles(file, model);
   const name = profile ?? modelProfiles?.default;
@@ -145,19 +145,20 @@ export function resolveProfile(
   };
 }
 
-export type ChildrenCommand =
+export type WorkerCommand =
   | { kind: "status" }
   | { kind: "clear" }
   | { kind: "set"; model: string; profile?: string | null }
   | { kind: "error"; message: string };
 
-/** Parse `/orchestrator children ...`, preserving model/profile case. */
-export function parseChildrenCommand(args: string): ChildrenCommand {
+/** Parse `/orchestrator worker ...`, preserving model/profile case.
+ * The legacy `children` subcommand is accepted as an alias for one release. */
+export function parseWorkerCommand(args: string): WorkerCommand {
   const tokens = args.trim().split(/\s+/).filter(Boolean);
-  if (tokens[0]?.toLowerCase() !== "children") {
+  if (tokens[0]?.toLowerCase() !== "worker" && tokens[0]?.toLowerCase() !== "children") {
     return {
       kind: "error",
-      message: "orchestrator: usage /orchestrator children <provider/model-id> [profile|off] | off | status",
+      message: "orchestrator: usage /orchestrator worker <provider/model-id> [profile|off] | off | status",
     };
   }
   if (tokens.length === 2 && tokens[1].toLowerCase() === "status") return { kind: "status" };
@@ -165,7 +166,7 @@ export function parseChildrenCommand(args: string): ChildrenCommand {
   if (tokens.length !== 2 && tokens.length !== 3) {
     return {
       kind: "error",
-      message: "orchestrator: usage /orchestrator children <provider/model-id> [profile|off] | off | status",
+      message: "orchestrator: usage /orchestrator worker <provider/model-id> [profile|off] | off | status",
     };
   }
   if (!isModelSpec(tokens[1])) {

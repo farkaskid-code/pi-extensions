@@ -7,9 +7,9 @@ import {
   mergeOrchestratorConfig,
 } from "../extensions/orchestrator/src/lib/config.ts";
 import { ENV_BIN } from "../extensions/orchestrator/src/lib/limits.ts";
-import { SubagentManager } from "../extensions/orchestrator/src/lib/manager.ts";
+import { WorkerManager } from "../extensions/orchestrator/src/lib/manager.ts";
 
-const FAKE_CHILD = `#!/usr/bin/env node
+const FAKE_WORKER = `#!/usr/bin/env node
 import { createConnection } from "node:net";
 
 const address = process.env.PI_ORCHESTRATOR_IPC;
@@ -76,22 +76,22 @@ afterEach(async () => {
   }
 });
 
-async function installFakeChild(): Promise<void> {
+async function installFakeWorker(): Promise<void> {
   tempDir = await mkdtemp(join(tmpdir(), "orchestrator-test-"));
   const script = join(tempDir, "fake-pi.mjs");
-  await writeFile(script, FAKE_CHILD, "utf8");
+  await writeFile(script, FAKE_WORKER, "utf8");
   await chmod(script, 0o755);
   previousBin = process.env[ENV_BIN];
   process.env[ENV_BIN] = script;
 }
 
-function makeManager(serial: boolean, debugDir?: string): SubagentManager {
+function makeManager(serial: boolean, debugDir?: string): WorkerManager {
   const config = mergeOrchestratorConfig(DEFAULT_CONFIG, {
     timeoutMs: 10_000,
     serial,
     ...(debugDir ? { debugDir } : {}),
   });
-  return new SubagentManager({
+  return new WorkerManager({
     cwd: tempDir ?? process.cwd(),
     projectTrusted: false,
     extensionPath: "/tmp/orchestrator.ts",
@@ -100,13 +100,13 @@ function makeManager(serial: boolean, debugDir?: string): SubagentManager {
   });
 }
 
-describe("ChildAgent end-to-end with a fake child process", () => {
+describe("WorkerAgent end-to-end with a fake worker process", () => {
   it("spawns, receives a question over IPC, answers it, and collects the result", async () => {
-    await installFakeChild();
+    await installFakeWorker();
     const manager = makeManager(false);
     try {
       const spawned = await manager.spawn({ task: "do work", title: "work" });
-      expect(spawned.childId).toBe("s1");
+      expect(spawned.workerId).toBe("s1");
 
       const question = await manager.waitForEvent();
       expect(question.type).toBe("question");
@@ -131,7 +131,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
   });
 
   it("writes debug logs when debugDir is configured", async () => {
-    await installFakeChild();
+    await installFakeWorker();
     const debugDir = join(tempDir!, "debug");
     const manager = makeManager(false, debugDir);
     try {
@@ -144,7 +144,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
       expect(files).toContain("s1.jsonl");
       expect(files).toContain("s1.events.jsonl");
       const meta = JSON.parse(await readFile(join(debugDir, "s1.meta.json"), "utf8"));
-      expect(meta.childId).toBe("s1");
+      expect(meta.workerId).toBe("s1");
       expect(meta.args).toContain("--no-mcp");
       expect(meta.env.PI_ORCHESTRATOR_TOKEN).toBe("[redacted]");
       const events = (await readFile(join(debugDir, "s1.events.jsonl"), "utf8"))
@@ -160,11 +160,11 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     }
   });
 
-  it("applies session child defaults to model, thinking, and guidelines", async () => {
-    await installFakeChild();
+  it("applies session worker defaults to model, thinking, and guidelines", async () => {
+    await installFakeWorker();
     const debugDir = join(tempDir!, "debug");
     const config = mergeOrchestratorConfig(DEFAULT_CONFIG, { timeoutMs: 10_000, debugDir });
-    const manager = new SubagentManager({
+    const manager = new WorkerManager({
       cwd: tempDir ?? process.cwd(),
       projectTrusted: false,
       extensionPath: "/tmp/orchestrator.ts",
@@ -175,7 +175,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     try {
       await manager.spawn({
         task: "do work",
-        childDefaults: { model: "strata/qwen4", profile: "quick" },
+        workerDefaults: { model: "strata/qwen4", profile: "quick" },
         activeModel: { provider: "p", id: "m" },
       });
       await manager.waitForEvent();
@@ -194,11 +194,11 @@ describe("ChildAgent end-to-end with a fake child process", () => {
     }
   });
 
-  it("rejects when the child binary cannot spawn", async () => {
+  it("rejects when the worker binary cannot spawn", async () => {
     previousBin = process.env[ENV_BIN];
     process.env[ENV_BIN] = "/nonexistent/orchestrator-pi";
     const config = mergeOrchestratorConfig(DEFAULT_CONFIG, { timeoutMs: 10_000 });
-    const manager = new SubagentManager({
+    const manager = new WorkerManager({
       cwd: process.cwd(),
       projectTrusted: false,
       extensionPath: "/tmp/orchestrator.ts",
@@ -214,7 +214,7 @@ describe("ChildAgent end-to-end with a fake child process", () => {
   });
 
   it("serial spawn returns the first question and serial answer waits for completion", async () => {
-    await installFakeChild();
+    await installFakeWorker();
     const manager = makeManager(true);
     try {
       const spawned = await manager.spawn({ task: "do work" });

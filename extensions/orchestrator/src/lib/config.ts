@@ -46,7 +46,7 @@ export interface OrchestratorConfigPatch {
 export interface OrchestratorConfig {
   /** `"provider/id"` or `"inherit"` (reuse the parent's active model). */
   model: string;
-  /** Thinking level for runs, or `"inherit"` to reuse the parent's level. */
+  /** Thinking level for workers, or `"inherit"` to reuse the parent's level. */
   thinking: ThinkingSetting;
   maxConcurrency: number;
   timeoutMs: number;
@@ -55,10 +55,10 @@ export interface OrchestratorConfig {
   debugDir?: string;
 }
 
-/** Session-scoped child defaults set via `/orchestrator children`. `profile` is
+/** Session-scoped worker defaults set via `/orchestrator worker`. `profile` is
  * `undefined` to use the model's default profile, a name for an explicit
  * profile, or `null` for explicitly no profile. */
-export interface SessionChildDefaults {
+export interface SessionWorkerDefaults {
   model: string;
   profile?: string | null;
 }
@@ -67,7 +67,7 @@ export function isModelSpec(value: unknown): value is string {
   return typeof value === "string" && Boolean(value.trim()) && value.indexOf("/") > 0 && value.indexOf("/") < value.trim().length - 1;
 }
 
-export function normalizeChildDefaults(raw: unknown): SessionChildDefaults | undefined {
+export function normalizeWorkerDefaults(raw: unknown): SessionWorkerDefaults | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
   if (!isModelSpec(obj.model)) return undefined;
@@ -194,7 +194,7 @@ export function mergeOrchestratorConfig(
     if (patch.debugDir !== undefined) out.debugDir = patch.debugDir;
   }
 
-  // Serial mode is single-flight: one active run at a time.
+  // Serial mode is single-flight: one active worker at a time.
   if (out.serial) out.maxConcurrency = 1;
 
   return out;
@@ -206,7 +206,7 @@ export function parseSerialEnv(env: Record<string, string | undefined>): boolean
 }
 
 /**
- * Resolve the concrete `--model` spec passed to a run `pi` CLI.
+ * Resolve the concrete `--model` spec passed to a worker `pi` CLI.
  * `"inherit"` resolves to the parent's active model (`provider/id`), or
  * `undefined` if no active model is available.
  */
@@ -224,11 +224,11 @@ export function resolveModel(
   return trimmed;
 }
 
-/** Resolve the model for a run: per-delegate override, then session child
+/** Resolve the model for a worker: per-delegate override, then session worker
  * defaults, then configured model. */
-export function resolveChildModel(
+export function resolveWorkerModel(
   config: OrchestratorConfig,
-  sessionDefaults: SessionChildDefaults | undefined,
+  sessionDefaults: SessionWorkerDefaults | undefined,
   override: string | undefined,
   activeModel?: { provider?: string; id?: string },
 ): string | undefined {
@@ -236,8 +236,8 @@ export function resolveChildModel(
   return resolveModel(configured, activeModel);
 }
 
-/** Resolve the model for a run, honoring an explicit per-delegate override. */
-export function resolveModelForChild(
+/** Resolve the model for a worker, honoring an explicit per-delegate override. */
+export function resolveModelForWorker(
   config: OrchestratorConfig,
   override: string | undefined,
   activeModel?: { provider?: string; id?: string },
@@ -247,7 +247,7 @@ export function resolveModelForChild(
 }
 
 /** The active model's context window when the resolved model is the inherited one; undefined for explicit overrides. */
-export function contextWindowForChild(
+export function contextWindowForWorker(
   resolvedModel: string | undefined,
   activeModel?: { provider?: string; id?: string; contextWindow?: number },
 ): number | undefined {
@@ -261,9 +261,9 @@ export function contextWindowForChild(
   return matches ? window : undefined;
 }
 
-/** Resolve the thinking level for a run: per-delegate override, then the
- * session child profile's thinking level, then configured thinking. */
-export function resolveChildThinking(
+/** Resolve the thinking level for a worker: per-delegate override, then the
+ * session worker profile's thinking level, then configured thinking. */
+export function resolveWorkerThinking(
   config: OrchestratorConfig,
   override: ThinkingLevel | undefined,
   profileThinking: ThinkingLevel | undefined,
@@ -275,8 +275,8 @@ export function resolveChildThinking(
   return config.thinking;
 }
 
-/** Resolve the thinking level for a run, honoring an explicit override. */
-export function resolveThinkingForChild(
+/** Resolve the thinking level for a worker, honoring an explicit override. */
+export function resolveThinkingForWorker(
   config: OrchestratorConfig,
   override: ThinkingLevel | undefined,
   parentThinking: ThinkingLevel | undefined,

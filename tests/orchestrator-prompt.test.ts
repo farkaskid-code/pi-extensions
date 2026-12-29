@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   DOCS_DISABLED_PLACEHOLDER,
   buildDelegateGuidelines,
-  buildChildPrompt,
+  buildWorkerPrompt,
   buildOrchestratorSystemPromptSection,
   buildReplyGuidelines,
   buildWorkerSystemPromptSection,
   formatManagerEvent,
   formatProgressLine,
-  formatRunList,
-  formatRunResult,
+  formatWorkerList,
+  formatWorkerResult,
 } from "../extensions/orchestrator/src/lib/prompt.ts";
 import type { WorkerSnapshot } from "../extensions/orchestrator/src/lib/events.ts";
 
@@ -32,27 +32,25 @@ function snapshot(overrides: Partial<WorkerSnapshot> = {}): WorkerSnapshot {
 describe("system prompt sections", () => {
   it("describes delegation as a terse, high-level capability", () => {
     const parallel = buildOrchestratorSystemPromptSection({ serial: false, maxConcurrency: 2 });
-    expect(parallel).toContain("Delegation is available alongside your normal tools.");
-    expect(parallel).toContain("fresh, isolated contexts");
-    expect(parallel).toContain("Delegate when it would keep bulk work out of this thread's context.");
-    expect(parallel).toContain("Runs cannot delegate further.");
-    expect(parallel).toContain("their questions arrive through collect/reply");
-    expect(parallel).toContain("At most 2 runs may be active at once.");
+    expect(parallel).toContain("Orchestration is on.");
+    expect(parallel).toContain("Treat a non-trivial goal as a set of isolated tasks.");
+    expect(parallel).toContain("Delegate isolated tasks to workers in fresh contexts.");
+    expect(parallel).toContain("Keep planning, decisions, and integration here.");
+    expect(parallel).toContain("Workers cannot delegate further; questions arrive through collect/reply.");
+    expect(parallel).toContain("At most 2 workers may be active at once.");
     expect(parallel).not.toContain("do not read files");
     expect(parallel).not.toContain("Never perform the work yourself");
     expect(parallel).not.toContain("runs total");
 
     const serial = buildOrchestratorSystemPromptSection({ serial: true, maxConcurrency: 2 });
-    expect(serial).toContain("Only one run may be active at a time");
-    expect(serial).toContain("delegate and reply wait until the run yields");
-    expect(serial).not.toContain("At most 2 runs");
+    expect(serial).toContain("One worker at a time; delegate and reply wait until it yields.");
+    expect(serial).not.toContain("At most 2 workers");
   });
 
   it("builds spawn and answer guidelines", () => {
     expect(buildDelegateGuidelines().join(" ")).toContain("self-contained brief");
-    expect(buildDelegateGuidelines().join(" ")).toContain(
-      "cannot delegate further runs",
-    );
+    expect(buildDelegateGuidelines().join(" ")).toContain("each worker a self-contained brief");
+    expect(buildDelegateGuidelines().join(" ")).toContain("cannot delegate further.");
     expect(buildDelegateGuidelines().join(" ")).not.toContain("do not do the work yourself");
     expect(buildReplyGuidelines().join(" ")).toContain("ask_user");
   });
@@ -63,12 +61,12 @@ describe("system prompt sections", () => {
       title: "fix auth",
     });
     expect(worker).toContain("fix auth");
-    expect(worker).toContain("cannot delegate further runs");
-    expect(worker).toContain("use ask");
-    expect(worker).toContain("Summary, Changes, Verification");
+    expect(worker).toContain("You are a worker");
+    expect(worker).toContain("Do the delegated task directly.");
+    expect(worker).toContain("Ask when blocked. Return a concise report.");
 
     const serial = buildWorkerSystemPromptSection({ serial: true });
-    expect(serial).toContain("Serial mode: work depth-first");
+    expect(serial).toContain("Work depth-first.");
   });
 
   it("exports a non-empty docs placeholder", () => {
@@ -76,9 +74,9 @@ describe("system prompt sections", () => {
   });
 });
 
-describe("buildChildPrompt", () => {
+describe("buildWorkerPrompt", () => {
   it("includes task, context, files, verify, and constraints", () => {
-    const prompt = buildChildPrompt({
+    const prompt = buildWorkerPrompt({
       task: "Implement the feature",
       context: "Parent decided to use option B.",
       files: ["src/a.ts", " "],
@@ -90,14 +88,15 @@ describe("buildChildPrompt", () => {
     expect(prompt).not.toContain("-  ");
     expect(prompt).toContain("npm run check");
     expect(prompt).toContain("use ask instead of guessing");
-    expect(prompt).toContain("Do not delegate further runs");
+    expect(prompt).toContain("Workers cannot delegate further");
+    expect(prompt).toContain("Summary, Changes, Verification");
   });
 });
 
 describe("formatting", () => {
-  it("formats run results with metadata, touched files, and truncation", () => {
-    const text = formatRunResult({
-      childId: "s1",
+  it("formats worker results with metadata, touched files, and truncation", () => {
+    const text = formatWorkerResult({
+      workerId: "s1",
       title: "fix tests",
       model: "local/qwen",
       thinking: "high",
@@ -106,7 +105,7 @@ describe("formatting", () => {
       elapsedMs: 1500,
       snap: snapshot({ finalText: "x".repeat(20000) }),
     });
-    expect(text).toContain("run=s1 \"fix tests\"");
+    expect(text).toContain("worker=s1 \"fix tests\"");
     expect(text).toContain("qwen · high");
     expect(text).toContain("status=completed");
     expect(text).toContain("Touched files: src/a.ts");
@@ -114,8 +113,8 @@ describe("formatting", () => {
   });
 
   it("shows the human-readable model name and profile, dropping thinking when a profile applies", () => {
-    const text = formatRunResult({
-      childId: "s1",
+    const text = formatWorkerResult({
+      workerId: "s1",
       model: "strata/qwen4",
       modelDisplayName: "Qwen 4",
       profile: "quick",
@@ -124,11 +123,11 @@ describe("formatting", () => {
       elapsedMs: 12000,
       snap: snapshot({ finalText: "done" }),
     });
-    expect(text).toContain("[run: run=s1 · Qwen 4 · quick · status=completed");
+    expect(text).toContain("[worker: worker=s1 · Qwen 4 · quick · status=completed");
     expect(text).not.toContain("low");
 
-    const off = formatRunResult({
-      childId: "s2",
+    const off = formatWorkerResult({
+      workerId: "s2",
       model: "strata/qwen4",
       modelDisplayName: "Qwen 4",
       profile: "off",
@@ -137,22 +136,22 @@ describe("formatting", () => {
       elapsedMs: 12000,
       snap: snapshot({ finalText: "done" }),
     });
-    expect(off).toContain("[run: run=s2 · Qwen 4 · off · low · status=completed");
+    expect(off).toContain("[worker: worker=s2 · Qwen 4 · off · low · status=completed");
   });
 
   it("formats progress with the display name and profile", () => {
     expect(formatProgressLine("strata/qwen4", "Qwen 4", "quick", 12000, snapshot())).toBe(
-      "run (Qwen 4 · quick, 12s): edit src/a.ts",
+      "worker (Qwen 4 · quick, 12s): edit src/a.ts",
     );
     expect(formatProgressLine("strata/qwen4", undefined, undefined, 12000, snapshot())).toBe(
-      "run (qwen4, 12s): edit src/a.ts",
+      "worker (qwen4, 12s): edit src/a.ts",
     );
   });
 
-  it("preserves run reports up to the raised summary limit", () => {
+  it("preserves worker reports up to the raised summary limit", () => {
     const report = "x".repeat(12000);
-    const text = formatRunResult({
-      childId: "s1",
+    const text = formatWorkerResult({
+      workerId: "s1",
       status: "completed",
       elapsedMs: 1000,
       snap: snapshot({ finalText: report }),
@@ -161,22 +160,22 @@ describe("formatting", () => {
     expect(text).not.toContain("[truncated]");
   });
 
-  it("adds a fallback when a completed child has no final text", () => {
-    const text = formatRunResult({
-      childId: "s3",
+  it("adds a fallback when a completed worker has no final text", () => {
+    const text = formatWorkerResult({
+      workerId: "s3",
       status: "completed",
       exitCode: 0,
       elapsedMs: 1000,
       snap: snapshot({ finalText: "", lastTool: "bash: npm test" }),
     });
-    expect(text).toContain("Run completed without a final text summary.");
+    expect(text).toContain("Worker completed without a final text summary.");
     expect(text).toContain("Last activity: bash: npm test");
   });
 
   it("formats question events with answer instructions", () => {
     const text = formatManagerEvent({
       type: "question",
-      childId: "s2",
+      workerId: "s2",
       title: "auth",
       question: {
         id: "q1",
@@ -185,7 +184,7 @@ describe("formatting", () => {
         options: ["Postgres", "SQLite"],
       },
     });
-    expect(text).toContain("run s2 \"auth\"");
+    expect(text).toContain("worker s2 \"auth\"");
     expect(text).toContain("Which database?");
     expect(text).toContain("1. Postgres");
     expect(text).toContain("reply({ runId:");
@@ -194,14 +193,14 @@ describe("formatting", () => {
 
   it("formats spawned, needs_answer, timeout_wait, and idle events", () => {
     expect(
-      formatManagerEvent({ type: "spawned", childId: "s1", title: "t" }),
-    ).toContain("Started run s1");
+      formatManagerEvent({ type: "spawned", workerId: "s1", title: "t" }),
+     ).toContain("Started worker s1");
     expect(
       formatManagerEvent({
         type: "needs_answer",
-        children: [
+        workers: [
           {
-            childId: "s1",
+            workerId: "s1",
             status: "waiting_for_answer",
             elapsedMs: 1000,
             turns: 1,
@@ -216,7 +215,7 @@ describe("formatting", () => {
         type: "timeout_wait",
         active: [
           {
-            childId: "s1",
+            workerId: "s1",
             status: "running",
             elapsedMs: 1000,
             turns: 1,
@@ -225,15 +224,15 @@ describe("formatting", () => {
         ],
       }),
     ).toContain("Timed out waiting");
-    expect(formatManagerEvent({ type: "idle" })).toBe("No active runs.");
+    expect(formatManagerEvent({ type: "idle" })).toBe("No active workers.");
   });
 
-  it("formats run lists and empty lists", () => {
-    expect(formatRunList([])).toBe("No active runs.");
-    expect(formatRunList([], "No runs.")).toBe("No runs.");
-    const text = formatRunList([
+  it("formats worker lists and empty lists", () => {
+    expect(formatWorkerList([])).toBe("No active workers.");
+    expect(formatWorkerList([], "No workers.")).toBe("No workers.");
+    const text = formatWorkerList([
       {
-        childId: "s1",
+        workerId: "s1",
         title: "work",
         status: "running",
         elapsedMs: 2500,

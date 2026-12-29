@@ -1,20 +1,20 @@
 /**
- * orchestrator extension — work orchestrator mode with headless runs
+ * orchestrator extension — work orchestrator mode with headless workers
  *
  * Top-level mode:
  * - `/orchestrator on|off|status` and `--orchestrator` toggle a user-facing
  *   orchestrator. Orchestration tools are added alongside the normal work
  *   tools; delegation is one capability, not a replacement for direct work.
- * - Runs are headless `pi --mode json` processes with isolated contexts
- *   and a parent/run question-bubbling IPC channel.
+ * - Workers are headless `pi --mode json` processes with isolated contexts
+ *   and a parent/worker question-bubbling IPC channel.
  *
- * Run mode:
- * - Detected from `PI_ORCHESTRATOR_ROLE=worker` at load time. Runs register
+ * Worker mode:
+ * - Detected from `PI_ORCHESTRATOR_ROLE=worker` at load time. Workers register
  *   `ask` plus normal work tools.
  *
  * Serial mode:
  * - `serial: true` / `/orchestrator serial on|off` / `--orchestrator-serial`
- *   forces one active run at a time and blocking delegate/reply yield
+ *   forces one active worker at a time and blocking delegate/reply yield
  *   semantics for single-slot local inference.
  *
  * Module layout: this file is wiring only. Pure logic lives in `src/lib/`.
@@ -28,17 +28,18 @@ import {
   DEFAULT_CONFIG,
   THINKING_LEVELS,
   isThinkingLevel,
-  normalizeChildDefaults,
+  normalizeWorkerDefaults,
   parseSerialEnv,
-  contextWindowForChild,
-  resolveChildModel,
+  contextWindowForWorker,
+  resolveWorkerModel,
   type OrchestratorConfig,
-  type SessionChildDefaults,
+  type SessionWorkerDefaults,
 } from "./lib/config.ts";
 import { clearConfigCache, loadOrchestratorConfig } from "./lib/config-io.ts";
 import { askParent } from "./lib/ipc.ts";
 import {
-  ENV_CHILD_GUIDELINES,
+  ENV_LEGACY_WORKER_GUIDELINES,
+  ENV_WORKER_GUIDELINES,
   ENV_IPC,
   ENV_ROLE,
   ENV_TITLE,
@@ -47,11 +48,11 @@ import {
 import {
   defaultProfilesPath,
   loadCalibrationProfilesFile,
-  parseChildrenCommand,
+  parseWorkerCommand,
   resolveProfile,
 } from "./lib/profiles.ts";
-import { SubagentManager } from "./lib/manager.ts";
-import type { ChildResult } from "./lib/types.ts";
+import { WorkerManager } from "./lib/manager.ts";
+import type { WorkerResult } from "./lib/types.ts";
 import {
   DOCS_DISABLED_PLACEHOLDER,
   buildDelegateGuidelines,
@@ -62,7 +63,7 @@ import {
   formatManagerEvent,
   formatProgressLine,
   formatQuestionForUser,
-  formatRunList,
+  formatWorkerList,
 } from "./lib/prompt.ts";
 
 const EXTENSION_PATH = fileURLToPath(import.meta.url);
@@ -72,7 +73,9 @@ interface PersistedMode {
   enabled: boolean;
   savedTools?: string[];
   serialOverride?: boolean;
-  childDefaults?: SessionChildDefaults;
+  workerDefaults?: SessionWorkerDefaults;
+  /** Legacy persisted field, read as fallback for one release. */
+  childDefaults?: SessionWorkerDefaults;
 }
 
 const ORCHESTRATOR_TOOL_NAMES = [
@@ -87,15 +90,15 @@ const ORCHESTRATOR_TOOL_NAMES = [
 const DelegateParams = Type.Object({
   task: Type.String({
     description:
-      "Self-contained brief describing what the run should do, including constraints and expected behavior.",
+      "Self-contained brief describing what the worker should do, including constraints and expected behavior.",
   }),
   title: Type.Optional(
-    Type.String({ description: "Short label for tracking this run." }),
+    Type.String({ description: "Short label for tracking this worker." }),
   ),
   context: Type.Optional(
     Type.String({
       description:
-        "Relevant context from the parent's conversation or plan. The run starts with a fresh context window.",
+        "Relevant context from the parent's conversation or plan. The worker starts with a fresh context window.",
     }),
   ),
   files: Type.Optional(
@@ -106,48 +109,48 @@ const DelegateParams = Type.Object({
   verify: Type.Optional(
     Type.String({
       description:
-        "Optional shell command the run must run before finishing (e.g. 'npm run check && npm run test').",
+        "Optional shell command the worker must run before finishing (e.g. 'npm run check && npm run test').",
     }),
   ),
   model: Type.Optional(
     Type.String({
       description:
-        "Optional model override for this run (provider/id or 'inherit').",
+        "Optional model override for this worker (provider/id or 'inherit').",
     }),
   ),
   thinking: Type.Optional(
     StringEnum(THINKING_LEVELS, {
-      description: "Optional thinking level override for this run.",
+      description: "Optional thinking level override for this worker.",
     }),
   ),
   timeoutMs: Type.Optional(
     Type.Number({
       description:
-        "Optional execution timeout for this run in milliseconds (clamped to the configured bounds).",
+        "Optional execution timeout for this worker in milliseconds (clamped to the configured bounds).",
     }),
   ),
 });
 
 const CollectParams = Type.Object({
   runId: Type.Optional(
-    Type.String({ description: "Collect from a specific run instead of any active run." }),
+    Type.String({ description: "Collect from a specific worker instead of any active worker." }),
   ),
   timeoutMs: Type.Optional(
     Type.Number({
-      description: "Optional wait timeout in milliseconds. The run keeps running if this expires.",
+      description: "Optional wait timeout in milliseconds. The worker keeps running if this expires.",
     }),
   ),
 });
 
 const ReplyParams = Type.Object({
-  runId: Type.String({ description: "The run waiting for a reply." }),
-  answer: Type.String({ description: "The reply to send to the run." }),
+  runId: Type.String({ description: "The worker waiting for a reply." }),
+  answer: Type.String({ description: "The reply to send to the worker." }),
 });
 
 const ListParams = Type.Object({});
 
 const StopParams = Type.Object({
-  runId: Type.String({ description: "The run to stop." }),
+  runId: Type.String({ description: "The worker to stop." }),
   reason: Type.Optional(Type.String({ description: "Optional reason for stopping." })),
 });
 
@@ -194,8 +197,8 @@ function eventIsError(event: { type: string }): boolean {
   return event.type === "failed" || event.type === "timeout";
 }
 
-/** Tool result details for a run event, including metrics when the event carries a result. */
-function eventDetails(runId: string, event: { type: string; result?: ChildResult }, contextWindow?: number): Record<string, unknown> {
+/** Tool result details for a worker event, including metrics when the event carries a result. */
+function eventDetails(runId: string, event: { type: string; result?: WorkerResult }, contextWindow?: number): Record<string, unknown> {
   const details: Record<string, unknown> = { runId, status: event.type };
   const result = event.result;
   if (result) {
@@ -219,21 +222,21 @@ function eventDetails(runId: string, event: { type: string; result?: ChildResult
 }
 
 export default function (pi: ExtensionAPI) {
-  const isChild = process.env[ENV_ROLE] === "worker";
+  const isWorker = process.env[ENV_ROLE] === "worker";
 
   let config: OrchestratorConfig = DEFAULT_CONFIG;
-  let manager: SubagentManager | undefined;
+  let manager: WorkerManager | undefined;
   let modeEnabled = false;
   let savedTools: string[] | undefined;
   let serialOverride: boolean | undefined;
-  let childDefaults: SessionChildDefaults | undefined;
+  let workerDefaults: SessionWorkerDefaults | undefined;
 
   function appendPersistedMode(enabled: boolean, savedToolsToSave?: string[]): void {
     pi.appendEntry(MODE_ENTRY_TYPE, {
       enabled,
       ...(savedToolsToSave ? { savedTools: savedToolsToSave } : {}),
       ...(serialOverride !== undefined ? { serialOverride } : {}),
-      ...(childDefaults ? { childDefaults } : {}),
+      ...(workerDefaults ? { workerDefaults } : {}),
     } satisfies PersistedMode);
   }
 
@@ -259,21 +262,21 @@ export default function (pi: ExtensionAPI) {
   }
 
   function effectiveSerial(cfg: OrchestratorConfig): boolean {
-    if (isChild) return parseSerialEnv(process.env) || cfg.serial;
+    if (isWorker) return parseSerialEnv(process.env) || cfg.serial;
     if (serialOverride !== undefined) return serialOverride;
     if (pi.getFlag("orchestrator-serial") === true) return true;
     return cfg.serial;
   }
 
-  function getManager(ctx: ExtensionContext): SubagentManager {
+  function getManager(ctx: ExtensionContext): WorkerManager {
     if (!manager) {
-      manager = new SubagentManager({
+      manager = new WorkerManager({
         cwd: ctx.cwd,
         projectTrusted: ctx.isProjectTrusted(),
         extensionPath: EXTENSION_PATH,
         getConfig: () => loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted()),
         isSerial: () => {
-          if (isChild) return parseSerialEnv(process.env) ? true : undefined;
+          if (isWorker) return parseSerialEnv(process.env) ? true : undefined;
           if (serialOverride !== undefined) return serialOverride;
           if (pi.getFlag("orchestrator-serial") === true) return true;
           return undefined;
@@ -341,8 +344,8 @@ export default function (pi: ExtensionAPI) {
       name: "delegate",
       label: "Delegate",
       description:
-        "Delegate a headless run with a self-contained brief. Returns a runId immediately, or in serial mode blocks until the run asks a question or finishes.",
-      promptSnippet: "Delegate a task to a run",
+        "Delegate a headless worker with a self-contained brief. Returns a runId immediately, or in serial mode blocks until the worker asks a question or finishes.",
+      promptSnippet: "Delegate a task to a worker",
       promptGuidelines: buildDelegateGuidelines(),
       parameters: DelegateParams,
       defaultActive,
@@ -356,9 +359,9 @@ export default function (pi: ExtensionAPI) {
         const cfg = await loadOrchestratorConfig(ctx.cwd, ctx.isProjectTrusted());
         const m = getManager(ctx);
         const serial = effectiveSerial(cfg);
-        const modelForProgress = resolveChildModel(cfg, childDefaults, params.model, ctx.model);
+        const modelForProgress = resolveWorkerModel(cfg, workerDefaults, params.model, ctx.model);
         const modelDisplayName = modelDisplayNameFor(modelForProgress, ctx);
-        const contextWindow = contextWindowForChild(modelForProgress, ctx.model);
+        const contextWindow = contextWindowForWorker(modelForProgress, ctx.model);
         let lastUpdate = 0;
         const onProgress = onUpdate
           ? (snap: Parameters<typeof formatProgressLine>[4], elapsedMs: number, profile?: string) => {
@@ -409,12 +412,12 @@ export default function (pi: ExtensionAPI) {
             signal,
             activeModel: ctx.model,
             parentThinking: ctx.thinkingLevel,
-            childDefaults,
+            workerDefaults,
             onProgress: serial ? onProgress : undefined,
           });
 
           if (result.event) {
-            const details = eventDetails(result.childId, result.event, contextWindow);
+            const details = eventDetails(result.workerId, result.event, contextWindow);
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
@@ -429,10 +432,10 @@ export default function (pi: ExtensionAPI) {
                   ? ` · ${result.thinking}`
                   : "";
           const spawnedText = spawnedLabel
-            ? `Started run ${result.childId}${params.title ? ` "${params.title}"` : ""} (${spawnedLabel}${spawnedCalibration}).`
-            : `Started run ${result.childId}${params.title ? ` "${params.title}"` : ""}.`;
+            ? `Started worker ${result.workerId}${params.title ? ` "${params.title}"` : ""} (${spawnedLabel}${spawnedCalibration}).`
+            : `Started worker ${result.workerId}${params.title ? ` "${params.title}"` : ""}.`;
           return textResult(spawnedText, {
-            runId: result.childId,
+            runId: result.workerId,
             status: "running",
             ...(result.model ? { model: result.model } : {}),
             ...(spawnedLabel ? { modelDisplayName: spawnedLabel } : {}),
@@ -451,10 +454,10 @@ export default function (pi: ExtensionAPI) {
       name: "collect",
       label: "Collect",
       description:
-        "Poll a run for a question, completion, failure, timeout, or needs_answer. In parallel mode returns immediately unless timeoutMs is given; in serial mode waits for the next event.",
-      promptSnippet: "Collect a run's question or completion",
+        "Poll a worker for a question, completion, failure, timeout, or needs_answer. In parallel mode returns immediately unless timeoutMs is given; in serial mode waits for the next event.",
+      promptSnippet: "Collect a worker's question or completion",
       promptGuidelines: [
-        "After delegating runs, call collect to receive their questions and results.",
+        "After delegating workers, call collect to receive their questions and results.",
         "In parallel mode collect returns immediately unless a timeoutMs is given; do other work between polls.",
         "If collect reports needs_answer, call reply or bubble the question up.",
       ],
@@ -475,7 +478,7 @@ export default function (pi: ExtensionAPI) {
               const list = m.list();
               try {
                 onUpdate({
-                  content: [{ type: "text", text: formatRunList(list) }],
+                  content: [{ type: "text", text: formatWorkerList(list) }],
                   details: { status: "waiting", active: list.length },
                 });
               } catch {
@@ -485,12 +488,12 @@ export default function (pi: ExtensionAPI) {
           : undefined;
         try {
           const event = await m.waitForEvent({
-            childId: params.runId,
+            workerId: params.runId,
             timeoutMs: waitTimeoutMs,
             signal,
           });
-          const runId = params.runId ?? ("childId" in event ? event.childId : undefined);
-          const details = runId ? eventDetails(runId, event, m.contextWindowForRun(runId)) : { status: event.type };
+          const runId = params.runId ?? ("workerId" in event ? event.workerId : undefined);
+          const details = runId ? eventDetails(runId, event, m.contextWindowForWorker(runId)) : { status: event.type };
           return eventIsError(event)
             ? errorResult(formatManagerEvent(event), details)
             : textResult(formatManagerEvent(event), details);
@@ -506,8 +509,8 @@ export default function (pi: ExtensionAPI) {
       name: "reply",
       label: "Reply",
       description:
-        "Send a reply to a run that is waiting on a question. In serial mode this blocks until the run asks another question or finishes.",
-      promptSnippet: "Reply to a run's pending question",
+        "Send a reply to a worker that is waiting on a question. In serial mode this blocks until the worker asks another question or finishes.",
+      promptSnippet: "Reply to a worker's pending question",
       promptGuidelines: buildReplyGuidelines(),
       parameters: ReplyParams,
       defaultActive,
@@ -522,7 +525,7 @@ export default function (pi: ExtensionAPI) {
                 const list = m.list();
                 try {
                   onUpdate({
-                    content: [{ type: "text", text: formatRunList(list) }],
+                    content: [{ type: "text", text: formatWorkerList(list) }],
                     details: { status: "waiting", active: list.length },
                   });
                 } catch {
@@ -536,12 +539,12 @@ export default function (pi: ExtensionAPI) {
             signal,
           });
           if (result.event) {
-            const details = eventDetails(params.runId, result.event, m.contextWindowForRun(params.runId));
+            const details = eventDetails(params.runId, result.event, m.contextWindowForWorker(params.runId));
             return eventIsError(result.event)
               ? errorResult(formatManagerEvent(result.event), details)
               : textResult(formatManagerEvent(result.event), details);
           }
-          return textResult(`Reply delivered to run ${params.runId}.`, {
+          return textResult(`Reply delivered to worker ${params.runId}.`, {
             runId: params.runId,
             status: "answered",
           });
@@ -558,19 +561,19 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
       name: "list",
-      label: "List Runs",
+      label: "List Workers",
       description:
-        "List runs with their status, elapsed time, and activity.",
-      promptSnippet: "List runs and their status",
+        "List workers with their status, elapsed time, and activity.",
+      promptSnippet: "List workers and their status",
       promptGuidelines: [
-        "Use list to inspect active and completed runs.",
+        "Use list to inspect active and completed workers.",
       ],
       parameters: ListParams,
       defaultActive,
       executionMode: "sequential",
       async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
         const list = getManager(ctx).listAll();
-        return textResult(formatRunList(list, "No runs."), {
+        return textResult(formatWorkerList(list, "No workers."), {
           count: list.length,
         });
       },
@@ -579,8 +582,8 @@ export default function (pi: ExtensionAPI) {
     pi.registerTool({
       name: "stop",
       label: "Stop",
-      description: "Stop a run and terminate its process.",
-      promptSnippet: "Stop a running run",
+      description: "Stop a worker and terminate its process.",
+      promptSnippet: "Stop a running worker",
       parameters: StopParams,
       defaultActive,
       executionMode: "sequential",
@@ -588,7 +591,7 @@ export default function (pi: ExtensionAPI) {
         try {
           const m = getManager(ctx);
           const result = await m.cancel(params.runId, params.reason);
-          return textResult(result.text, eventDetails(params.runId, { type: result.status, result }, m.contextWindowForRun(params.runId)));
+          return textResult(result.text, eventDetails(params.runId, { type: result.status, result }, m.contextWindowForWorker(params.runId)));
         } catch (err) {
           return errorResult((err as Error).message, {
             runId: params.runId,
@@ -599,14 +602,14 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
-  if (!isChild) {
+  if (!isWorker) {
     pi.registerFlag("orchestrator", {
       description: "Start in work orchestrator mode",
       type: "boolean",
       default: false,
     });
     pi.registerFlag("orchestrator-serial", {
-      description: "Use serial run execution (single-slot local inference)",
+      description: "Use serial worker execution (single-slot local inference)",
       type: "boolean",
       default: false,
     });
@@ -620,41 +623,42 @@ export default function (pi: ExtensionAPI) {
         `  serial: ${serial ? "on" : "off"}`,
         `  maxConcurrency: ${serial ? 1 : cfg.maxConcurrency}`,
         `  timeoutMs: ${cfg.timeoutMs}`,
-        `  active runs: ${active.length}`,
+        `  active workers: ${active.length}`,
       ];
-      if (childDefaults) {
+      if (workerDefaults) {
         const file = await loadCalibrationProfilesFile(defaultProfilesPath(process.env, ctx.cwd));
-        const resolved = resolveProfile(file, childDefaults.model, childDefaults.profile);
+        const resolved = resolveProfile(file, workerDefaults.model, workerDefaults.profile);
         const profileLabel =
-          childDefaults.profile === null
+          workerDefaults.profile === null
             ? "off"
-            : childDefaults.profile ?? (resolved.profileName ? `default: ${resolved.profileName}` : "none");
-        lines.push(`  children: ${childDefaults.model} profile=${profileLabel}${resolved.thinkingLevel ? ` thinking=${resolved.thinkingLevel}` : ""}`);
+            : workerDefaults.profile ?? (resolved.profileName ? `default: ${resolved.profileName}` : "none");
+        lines.push(`  worker: ${workerDefaults.model} profile=${profileLabel}${resolved.thinkingLevel ? ` thinking=${resolved.thinkingLevel}` : ""}`);
       } else {
-        lines.push("  children: none (config/inherit)");
+        lines.push("  worker: none (config/inherit)");
       }
-      if (active.length > 0) lines.push(formatRunList(active));
+      if (active.length > 0) lines.push(formatWorkerList(active));
       ctx.ui.notify(lines.join("\n"), "info");
     }
 
     pi.registerCommand("orchestrator", {
-      description: "Toggle work orchestrator mode (on|off|status|serial on|off|children <model> [profile|off])",
+      description: "Toggle work orchestrator mode (on|off|status|serial on|off|worker <model> [profile|off])",
       handler: async (args, ctx) => {
         const raw = args.trim().toLowerCase();
         if (raw === "" || raw === "status") {
           await showStatus(ctx);
           return;
         }
-        if (raw.startsWith("children")) {
-          const parsed = parseChildrenCommand(args);
+        const firstToken = raw.split(/\s+/)[0];
+        if (firstToken === "worker" || firstToken === "children") {
+          const parsed = parseWorkerCommand(args);
           if (parsed.kind === "status") {
             await showStatus(ctx);
             return;
           }
           if (parsed.kind === "clear") {
-            childDefaults = undefined;
+            workerDefaults = undefined;
             appendPersistedMode(modeEnabled, modeEnabled && savedTools ? savedTools : undefined);
-            ctx.ui.notify("orchestrator: child defaults cleared (config/inherit).", "info");
+            ctx.ui.notify("orchestrator: worker defaults cleared (config/inherit).", "info");
             return;
           }
           if (parsed.kind === "set") {
@@ -669,10 +673,10 @@ export default function (pi: ExtensionAPI) {
                 return;
               }
             }
-            childDefaults = parsed.profile === undefined ? { model: parsed.model } : { model: parsed.model, profile: parsed.profile };
+            workerDefaults = parsed.profile === undefined ? { model: parsed.model } : { model: parsed.model, profile: parsed.profile };
             appendPersistedMode(modeEnabled, modeEnabled && savedTools ? savedTools : undefined);
             const profileLabel = parsed.profile === null ? "off" : parsed.profile ?? "default (if any)";
-            ctx.ui.notify(`orchestrator: child defaults: ${parsed.model} profile=${profileLabel}`, "info");
+            ctx.ui.notify(`orchestrator: worker defaults: ${parsed.model} profile=${profileLabel}`, "info");
             return;
           }
           ctx.ui.notify(parsed.message, "warning");
@@ -700,7 +704,7 @@ export default function (pi: ExtensionAPI) {
           return;
         }
         ctx.ui.notify(
-          "orchestrator: usage /orchestrator [on|off|status|serial on|off|children <provider/model-id> [profile|off]]",
+          "orchestrator: usage /orchestrator [on|off|status|serial on|off|worker <provider/model-id> [profile|off]]",
           "warning",
         );
       },
@@ -712,10 +716,10 @@ export default function (pi: ExtensionAPI) {
       name: "ask_user",
       label: "Ask User",
       description:
-        "Ask the user a question when a run's question cannot be answered by the orchestrator. Supports optional choices or a free-form answer.",
+        "Ask the user a question when a worker's question cannot be answered by the orchestrator. Supports optional choices or a free-form answer.",
       promptSnippet: "Ask the user a question",
       promptGuidelines: [
-        "Use ask_user only when neither you nor any parent can answer a run's question from the available context.",
+        "Use ask_user only when neither you nor any parent can answer a worker's question from the available context.",
       ],
       parameters: AskUserParams,
       defaultActive: false,
@@ -822,8 +826,8 @@ export default function (pi: ExtensionAPI) {
     modeEnabled = false;
     savedTools = undefined;
     serialOverride = undefined;
-    childDefaults = undefined;
-    if (isChild) return;
+    workerDefaults = undefined;
+    if (isWorker) return;
 
     let persisted: PersistedMode | undefined;
     for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
@@ -840,7 +844,7 @@ export default function (pi: ExtensionAPI) {
       ) {
         serialOverride = persisted.serialOverride;
       }
-      childDefaults = normalizeChildDefaults(persisted.childDefaults);
+      workerDefaults = normalizeWorkerDefaults(persisted.workerDefaults ?? persisted.childDefaults);
       if (persisted.enabled) {
         const restoredTools = Array.isArray(persisted.savedTools)
           ? persisted.savedTools.filter((name): name is string => typeof name === "string")
@@ -861,18 +865,18 @@ export default function (pi: ExtensionAPI) {
       await manager.disposeAll();
       manager = undefined;
     }
-    childDefaults = undefined;
+    workerDefaults = undefined;
     clearConfigCache();
   });
 
   pi.on("before_agent_start", (event) => {
-    if (isChild) {
+    if (isWorker) {
       event.systemPromptOptions.sections.docs = DOCS_DISABLED_PLACEHOLDER;
       event.systemPromptOptions.sections.orchestrator = buildWorkerSystemPromptSection({
         serial: parseSerialEnv(process.env),
         title: process.env[ENV_TITLE],
       });
-      const guidelines = process.env[ENV_CHILD_GUIDELINES]?.trim();
+      const guidelines = process.env[ENV_WORKER_GUIDELINES]?.trim() || process.env[ENV_LEGACY_WORKER_GUIDELINES]?.trim();
       if (guidelines) event.systemPromptOptions.sections.guidelines = guidelines;
       return;
     }

@@ -39,16 +39,18 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 
 ### orchestrator
 - Supersedes the removed `delegate` extension: use orchestrator's `delegate` tool instead of the former standalone worker delegation.
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `child.ts`, `manager.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
-- Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it adds orchestration tools alongside the normal work tools (no `tool_call` guard), so delegation is one capability among others. In parallel mode `collect` polls by default (bounded wait only when `timeoutMs` is given); serial mode keeps blocking `delegate`/`reply`/`collect` yield semantics. There is no session-wide total-run limit; only `maxConcurrency` bounds simultaneous runs.
-- Runs are flat, headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Run role/IPC config is passed via `PI_ORCHESTRATOR_*` env vars; runs cannot delegate further runs.
-- Question bubbling uses a per-run authenticated localhost TCP JSONL channel (`ask` in run, `collect`/`reply` in parent). Only the top-level agent has `ask_user`.
-- Serial mode (`serial: true`, `/orchestrator serial on|off`, `--orchestrator-serial`) forces one active run and blocking `delegate`/`reply` yield semantics for single-slot local inference. Parallel mode uses `maxConcurrency`; keep it at or below the number of server slots.
-- Children use the model's full context window and Pi's normal compaction. There is no per-child context-token budgeting or agent-dir override.
-- IPC servers cap line buffers, auth timeouts, and connection counts. Cancel/timeout/shutdown kills the child process group.
-- Completed run results are retained for re-fetch via `collect({ runId })`; delegate operations are serialized to avoid limit races. Tool failures set `isError: true`; blocking waits honor abort signals; progress callbacks are scoped to active serial waits.
-- `debugDir` / `PI_ORCHESTRATOR_DEBUG_DIR` writes per-child meta, raw JSONL/stderr, and lifecycle events.
-- Child processes disable Pi's `docs` system-prompt section via `before_agent_start` and load only the orchestrator extension.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `worker.ts`, `manager.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
+- Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it adds orchestration tools alongside the normal work tools (no `tool_call` guard), so delegation is one capability among others. In parallel mode `collect` polls by default (bounded wait only when `timeoutMs` is given); serial mode keeps blocking `delegate`/`reply`/`collect` yield semantics. There is no session-wide total-worker limit; only `maxConcurrency` bounds simultaneous workers.
+- Workers are flat, headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Worker role/IPC config is passed via `PI_ORCHESTRATOR_*` env vars; workers cannot delegate further.
+- Question bubbling uses a per-worker authenticated localhost TCP JSONL channel (`ask` in worker, `collect`/`reply` in parent). Only the top-level agent has `ask_user`.
+- Session worker defaults are set with `/orchestrator worker <provider/model-id> [profile|off]` (`worker off`/`worker status`); the legacy `/orchestrator children` subcommand is accepted as an alias for one release, and persisted `childDefaults` is read as a fallback for `workerDefaults`. Worker guidelines use `PI_ORCHESTRATOR_WORKER_GUIDELINES`, falling back to legacy `PI_ORCHESTRATOR_CHILD_GUIDELINES`.
+- Parent/worker prompts in `prompt.ts` are terse and high-level: orchestration treats a non-trivial goal as isolated tasks delegated to workers in fresh contexts, keeping planning/decisions/integration in the parent; workers do the delegated task directly and ask when blocked.
+- Serial mode (`serial: true`, `/orchestrator serial on|off`, `--orchestrator-serial`) forces one active worker and blocking `delegate`/`reply` yield semantics for single-slot local inference. Parallel mode uses `maxConcurrency`; keep it at or below the number of server slots.
+- Workers use the model's full context window and Pi's normal compaction. There is no per-worker context-token budgeting or agent-dir override.
+- IPC servers cap line buffers, auth timeouts, and connection counts. Cancel/timeout/shutdown kills the worker process group.
+- Completed worker results are retained for re-fetch via `collect({ runId })`; delegate operations are serialized to avoid limit races. Tool failures set `isError: true`; blocking waits honor abort signals; progress callbacks are scoped to active serial waits.
+- `debugDir` / `PI_ORCHESTRATOR_DEBUG_DIR` writes per-worker meta, raw JSONL/stderr, and lifecycle events.
+- Worker processes disable Pi's `docs` system-prompt section via `before_agent_start` and load only the orchestrator extension.
 
 ### prompt-calibration
 - Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `docs.ts`, `profiles.ts`). Sibling imports use explicit `.ts` extensions.
@@ -66,7 +68,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), orchestrator (config, prompt, events, IPC, manager state machine, fake-child end-to-end), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), orchestrator (config, prompt, events, IPC, manager state machine, fake-worker end-to-end), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 

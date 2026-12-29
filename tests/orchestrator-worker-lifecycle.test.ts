@@ -2,10 +2,10 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ChildAgent } from "../extensions/orchestrator/src/lib/child.ts";
+import { WorkerAgent } from "../extensions/orchestrator/src/lib/worker.ts";
 import { ENV_BIN } from "../extensions/orchestrator/src/lib/limits.ts";
 
-const FAKE_HANG_CHILD = `#!/usr/bin/env node
+const FAKE_HANG_WORKER = `#!/usr/bin/env node
 import { createConnection } from "node:net";
 
 const prompt = process.argv.join(" ");
@@ -37,22 +37,22 @@ afterEach(async () => {
   }
 });
 
-async function installHangChild(): Promise<void> {
+async function installHangWorker(): Promise<void> {
   tempDir = await mkdtemp(join(tmpdir(), "orchestrator-lifecycle-"));
   const script = join(tempDir, "fake-hang.mjs");
-  await writeFile(script, FAKE_HANG_CHILD, "utf8");
+  await writeFile(script, FAKE_HANG_WORKER, "utf8");
   await chmod(script, 0o755);
   previousBin = process.env[ENV_BIN];
   process.env[ENV_BIN] = script;
 }
 
-function makeChild(
+function makeWorker(
   task: string,
   timeoutMs: number,
   onEvent: (event: any) => void = () => {},
-): ChildAgent {
-  return new ChildAgent({
-    childId: "s1",
+): WorkerAgent {
+  return new WorkerAgent({
+    workerId: "s1",
     serial: false,
     task,
     cwd: tempDir ?? process.cwd(),
@@ -63,58 +63,58 @@ function makeChild(
   });
 }
 
-describe("ChildAgent lifecycle", () => {
-  it("times out a hung child process", async () => {
-    await installHangChild();
-    const child = makeChild("HANG", 150);
-    await child.start();
-    const result = await child.terminal;
+describe("WorkerAgent lifecycle", () => {
+  it("times out a hung worker process", async () => {
+    await installHangWorker();
+    const worker = makeWorker("HANG", 150);
+    await worker.start();
+    const result = await worker.terminal;
     expect(result.status).toBe("timeout");
   });
 
-  it("cancels a hung child process gracefully", async () => {
-    await installHangChild();
-    const child = makeChild("HANG", 5000);
-    await child.start();
+  it("cancels a hung worker process gracefully", async () => {
+    await installHangWorker();
+    const worker = makeWorker("HANG", 5000);
+    await worker.start();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const result = await child.cancel("stop");
+    const result = await worker.cancel("stop");
     expect(result.status).toBe("cancelled");
   });
 
   it("does not spawn after cancel during startup", async () => {
-    await installHangChild();
-    const child = makeChild("HANG", 5000);
-    const startPromise = child.start();
-    const result = await child.cancel("stop");
+    await installHangWorker();
+    const worker = makeWorker("HANG", 5000);
+    const startPromise = worker.start();
+    const result = await worker.cancel("stop");
     await startPromise;
     expect(result.status).toBe("cancelled");
   });
 
-  it("resolves terminal when the child binary cannot spawn", async () => {
+  it("resolves terminal when the worker binary cannot spawn", async () => {
     previousBin = process.env[ENV_BIN];
     process.env[ENV_BIN] = "/nonexistent/orchestrator-pi";
-    const child = makeChild("HANG", 5000);
-    await expect(child.start()).rejects.toThrow();
-    const result = await child.terminal;
+    const worker = makeWorker("HANG", 5000);
+    await expect(worker.start()).rejects.toThrow();
+    const result = await worker.terminal;
     expect(result.status).toBe("failed");
   });
 
   it("pauses the timeout while waiting for a parent answer and resumes after", async () => {
-    await installHangChild();
+    await installHangWorker();
     let resolveQuestion: (() => void) | undefined;
     const questionSeen = new Promise<void>((resolve) => {
       resolveQuestion = resolve;
     });
-    const child = makeChild("ASK_THEN_HANG", 800, (event) => {
+    const worker = makeWorker("ASK_THEN_HANG", 800, (event) => {
       if (event.type === "question") resolveQuestion?.();
     });
-    await child.start();
+    await worker.start();
     await questionSeen;
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    expect(child.getStatus()).toBe("waiting_for_answer");
-    expect(child.getPendingQuestions()).toHaveLength(1);
-    expect(child.answer(undefined, "ok")).toBe(true);
-    const result = await child.terminal;
+    expect(worker.getStatus()).toBe("waiting_for_answer");
+    expect(worker.getPendingQuestions()).toHaveLength(1);
+    expect(worker.answer(undefined, "ok")).toBe(true);
+    const result = await worker.terminal;
     expect(result.status).toBe("timeout");
   });
 });

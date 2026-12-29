@@ -11,15 +11,15 @@ import {
   MAX_SUMMARY_CHARS,
 } from "./limits.ts";
 import type {
-  ChildEvent,
-  ChildQuestion,
-  ChildStatus,
-  ChildSummary,
+  WorkerEvent,
+  WorkerQuestion,
+  WorkerStatus,
+  WorkerSummary,
   ManagerEvent,
 } from "./types.ts";
 
 export const DOCS_DISABLED_PLACEHOLDER =
-  "Pi documentation is disabled for this run. Focus on the delegated task.";
+  "Pi documentation is disabled for this worker. Focus on the delegated task.";
 
 export function truncateText(text: string, maxChars: number): string {
   const trimmed = text.trim();
@@ -32,20 +32,15 @@ export function buildOrchestratorSystemPromptSection(opts: {
   maxConcurrency?: number;
 }): string {
   const lines = [
-    "Delegation is available alongside your normal tools.",
-    "Runs run in fresh, isolated contexts and report back concisely, keeping bulk work out of this thread's context.",
-    "Delegate when it would keep bulk work out of this thread's context.",
-    "You stay responsible for the user, planning, and integrating results. Runs cannot delegate further.",
-    "Runs cannot talk to the user; their questions arrive through collect/reply."
+    "Orchestration is on.",
+    "Treat a non-trivial goal as a set of isolated tasks. Delegate isolated tasks to workers in fresh contexts.",
+    "Keep planning, decisions, and integration here.",
+    "Workers cannot delegate further; questions arrive through collect/reply.",
   ];
   if (opts.serial) {
-    lines.push(
-      "Only one run may be active at a time; delegate and reply wait until the run yields.",
-    );
+    lines.push("One worker at a time; delegate and reply wait until it yields.");
   } else if (opts.maxConcurrency !== undefined) {
-    lines.push(
-      `At most ${opts.maxConcurrency} run${opts.maxConcurrency === 1 ? "" : "s"} may be active at once.`,
-    );
+    lines.push(`At most ${opts.maxConcurrency} workers may be active at once.`);
   }
   return lines.join("\n");
 }
@@ -55,31 +50,25 @@ export function buildWorkerSystemPromptSection(opts: {
   title?: string;
 }): string {
   const lines: string[] = [
-    `You are a run${opts.title ? ` working on: ${opts.title}` : ""}.`,
-    "You have a fresh context and are responsible only for the delegated task.",
-    "Do the work directly; you cannot delegate further runs.",
-    "You cannot talk to the user. If blocked on information or a decision, use ask.",
+    `You are a worker${opts.title ? ` working on: ${opts.title}` : ""}.`,
+    "Do the delegated task directly.",
+    "Ask when blocked. Return a concise report.",
   ];
   if (opts.serial) {
-    lines.push(
-      "Serial mode: work depth-first and finish before returning control to your parent.",
-    );
+    lines.push("Work depth-first.");
   }
-  lines.push(
-    "Return a concise structured report: Summary, Changes, Verification, Blockers / Open questions, Notes for parent.",
-  );
   return lines.join("\n");
 }
 
-export interface ChildPromptInput {
+export interface WorkerPromptInput {
   task: string;
   context?: string;
   files?: string[];
   verify?: string;
 }
 
-/** Build the per-task user prompt passed to a headless child `pi` CLI. */
-export function buildChildPrompt(input: ChildPromptInput): string {
+/** Build the per-task user prompt passed to a headless worker `pi` CLI. */
+export function buildWorkerPrompt(input: WorkerPromptInput): string {
   const sections: string[] = [input.task.trim()];
 
   if (input.context?.trim()) {
@@ -95,7 +84,7 @@ export function buildChildPrompt(input: ChildPromptInput): string {
     "Stay strictly within the requested scope; make minimal, clean changes.",
     "Do not run git commit, git push, or other destructive git operations.",
     "If you are blocked or need a decision you cannot make, use ask instead of guessing.",
-    "Do not delegate further runs; do the work directly.",
+    "Workers cannot delegate further; do the work directly."
   ];
   if (input.verify?.trim()) {
     rules.push(
@@ -117,7 +106,7 @@ function shortModelName(model: string | undefined): string {
   return name.length > 36 ? `${name.slice(0, 36)}…` : name;
 }
 
-/** One-line progress update streamed via `onUpdate` while a child runs. */
+/** One-line progress update streamed via `onUpdate` while a worker runs. */
 export function formatProgressLine(
   model: string | undefined,
   modelDisplayName: string | undefined,
@@ -130,25 +119,25 @@ export function formatProgressLine(
   const secs = Math.max(0, Math.round(elapsedMs / 1000));
   const activity = snap.lastTool ? `: ${snap.lastTool}` : ": starting…";
   // Tool count is shown in the status row, not the progress line.
-  return `run (${label}${profilePart}, ${secs}s)${activity}`;
+  return `worker (${label}${profilePart}, ${secs}s)${activity}`;
 }
 
-export interface ChildOutcomeFormat {
-  childId: string;
+export interface WorkerOutcomeFormat {
+  workerId: string;
   title?: string;
   model?: string;
   modelDisplayName?: string;
   profile?: string;
   thinking?: string;
-  status: ChildStatus;
+  status: WorkerStatus;
   exitCode?: number | null;
   elapsedMs: number;
   snap: WorkerSnapshot;
   stderr?: string;
 }
 
-/** Format a child's final result returned to its parent. */
-export function formatRunResult(outcome: ChildOutcomeFormat): string {
+/** Format a worker's final result returned to its parent. */
+export function formatWorkerResult(outcome: WorkerOutcomeFormat): string {
   const label = outcome.modelDisplayName ?? shortModelName(outcome.model) ?? "default";
   const secs = (outcome.elapsedMs / 1000).toFixed(1);
   const title = outcome.title ? ` "${outcome.title}"` : "";
@@ -159,7 +148,7 @@ export function formatRunResult(outcome: ChildOutcomeFormat): string {
         ? `off · ${outcome.thinking ?? "default"}`
         : outcome.thinking ?? "default";
   const metaParts = [
-    `run=${outcome.childId}${title}`,
+    `worker=${outcome.workerId}${title}`,
     label,
     calibration,
     `status=${outcome.status}`,
@@ -174,13 +163,13 @@ export function formatRunResult(outcome: ChildOutcomeFormat): string {
     metaParts.push(`out=${outcome.snap.outputTokens}tok`);
   }
 
-  const lines: string[] = [`[run: ${metaParts.join(" · ")}]`];
+  const lines: string[] = [`[worker: ${metaParts.join(" · ")}]`];
 
   if (outcome.snap.touchedFiles.length > 0) {
     lines.push(`Touched files: ${outcome.snap.touchedFiles.join(", ")}`);
   }
   if (outcome.snap.errorMessage) {
-    lines.push(`Run error: ${outcome.snap.errorMessage}`);
+    lines.push(`Worker error: ${outcome.snap.errorMessage}`);
   }
 
   const body = outcome.snap.finalText.trim();
@@ -189,12 +178,12 @@ export function formatRunResult(outcome: ChildOutcomeFormat): string {
   } else if (outcome.stderr?.trim()) {
     lines.push("", `stderr:\n${truncateText(outcome.stderr, MAX_STDERR_CHARS)}`);
   } else if (outcome.status === "completed") {
-    lines.push("", "Run completed without a final text summary.");
+    lines.push("", "Worker completed without a final text summary.");
     if (outcome.snap.lastTool) {
       lines.push(`Last activity: ${outcome.snap.lastTool}`);
     }
   } else {
-    lines.push("", "Run produced no output.");
+    lines.push("", "Worker produced no output.");
     if (outcome.snap.lastTool) {
       lines.push(`Last activity: ${outcome.snap.lastTool}`);
     }
@@ -205,18 +194,18 @@ export function formatRunResult(outcome: ChildOutcomeFormat): string {
 
 export function buildDelegateGuidelines(): string[] {
   return [
-    "Give each run a self-contained brief.",
-    "Runs report concisely and cannot delegate further runs.",
+    "Give each worker a self-contained brief.",
+    "Workers report concisely and cannot delegate further.",
   ];
 }
 
 export function buildReplyGuidelines(): string[] {
   return [
-    "Reply to run questions yourself when you can; otherwise bubble the question up with ask_user, then forward the answer.",
+    "Reply to worker questions yourself when you can; otherwise bubble the question up with ask_user, then forward the answer."
   ];
 }
 
-function formatQuestion(question: ChildQuestion): string {
+function formatQuestion(question: WorkerQuestion): string {
   const lines: string[] = [truncateText(question.question, MAX_QUESTION_CHARS)];
   if (question.context?.trim()) {
     lines.push("", `Context:\n${truncateText(question.context, MAX_QUESTION_CHARS)}`);
@@ -227,33 +216,33 @@ function formatQuestion(question: ChildQuestion): string {
   return lines.join("\n");
 }
 
-function formatChildEvent(event: ChildEvent): string {
+function formatWorkerEvent(event: WorkerEvent): string {
   const title = event.title ? ` "${event.title}"` : "";
   if (event.type === "question") {
     return [
-      `[run ${event.childId}${title} · status=question]`,
+      `[worker ${event.workerId}${title} · status=question]`,
       formatQuestion(event.question),
       "",
-      `Reply with reply({ runId: "${event.childId}", answer: "..." }). If you cannot answer, bubble the question up with ask_user, then forward the answer.`,
+      `Reply with reply({ runId: "${event.workerId}", answer: "..." }). If you cannot answer, bubble the question up with ask_user, then forward the answer.`,
     ].join("\n");
   }
   return event.result.text;
 }
 
-export function formatRunList(
-  children: ChildSummary[],
-  emptyMessage = "No active runs.",
+export function formatWorkerList(
+  workers: WorkerSummary[],
+  emptyMessage = "No active workers."
 ): string {
-  if (children.length === 0) return emptyMessage;
-  return children
-    .map((child) => {
-      const title = child.title ? ` "${child.title}"` : "";
-      const secs = Math.max(0, Math.round(child.elapsedMs / 1000));
-      const activity = child.lastTool ? ` · ${child.lastTool}` : "";
-      const pending = child.pendingQuestion
-        ? ` · question: ${truncateText(child.pendingQuestion, 160)}`
+  if (workers.length === 0) return emptyMessage;
+  return workers
+    .map((worker) => {
+      const title = worker.title ? ` "${worker.title}"` : "";
+      const secs = Math.max(0, Math.round(worker.elapsedMs / 1000));
+      const activity = worker.lastTool ? ` · ${worker.lastTool}` : "";
+      const pending = worker.pendingQuestion
+        ? ` · question: ${truncateText(worker.pendingQuestion, 160)}`
         : "";
-      return `- ${child.childId}${title} · ${child.status} · ${secs}s · turns=${child.turns} · tools=${child.toolCalls}${activity}${pending}`;
+      return `- ${worker.workerId}${title} · ${worker.status} · ${secs}s · turns=${worker.turns} · tools=${worker.toolCalls}${activity}${pending}`;
     })
     .join("\n");
 }
@@ -261,29 +250,29 @@ export function formatRunList(
 export function formatManagerEvent(event: ManagerEvent): string {
   switch (event.type) {
     case "spawned":
-      return `Started run ${event.childId}${event.title ? ` "${event.title}"` : ""}.`;
+      return `Started worker ${event.workerId}${event.title ? ` "${event.title}"` : ""}.`;
     case "question":
     case "completed":
     case "failed":
     case "timeout":
     case "cancelled":
-      return formatChildEvent(event);
+      return formatWorkerEvent(event);
     case "needs_answer":
       return [
-        "Run(s) are waiting for an answer:",
-        formatRunList(event.children),
+        "Workers are waiting for an answer:",
+        formatWorkerList(event.workers),
         "",
         "Use reply({ runId, answer }) to reply. If you cannot answer, bubble the question up with ask_user, then forward the answer.",
       ].join("\n");
     case "timeout_wait":
       return [
-        "Timed out waiting for a run event. Active runs:",
-        formatRunList(event.active),
+        "Timed out waiting for a worker event. Active workers:",
+        formatWorkerList(event.active),
         "",
         "Call collect again to continue waiting.",
       ].join("\n");
     case "idle":
-      return "No active runs.";
+      return "No active workers.";
   }
 }
 

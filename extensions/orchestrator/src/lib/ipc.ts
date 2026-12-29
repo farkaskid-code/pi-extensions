@@ -1,8 +1,8 @@
 /**
- * Authenticated localhost JSONL channel for parent/child question bubbling.
+ * Authenticated localhost JSONL channel for parent/worker question bubbling.
  *
- * Each parent-child pair gets its own server on 127.0.0.1:0 with a random
- * token. The child opens a connection per `ask` call, sends a hello +
+ * Each parent-worker pair gets its own server on 127.0.0.1:0 with a random
+ * token. The worker opens a connection per `ask` call, sends a hello +
  * question, and waits for an answer or cancellation.
  */
 
@@ -231,7 +231,7 @@ function parseAddress(address: string): { host: string; port: number } | undefin
   return { host, port };
 }
 
-/** Child-side blocking question call. Resolves with the parent's answer. */
+/** Worker-side blocking question call. Resolves with the parent's answer. */
 export function askParent(options: AskParentOptions): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const parsed = parseAddress(options.address);

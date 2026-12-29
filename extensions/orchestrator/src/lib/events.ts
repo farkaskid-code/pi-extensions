@@ -1,5 +1,5 @@
 /**
- * Pure incremental JSONL parser for `pi --mode json` child stdout.
+ * Pure incremental JSONL parser for `pi --mode json` worker stdout.
  *
  * Extracts turns, tool activity, touched files (from `edit`/`write` args),
  * token usage, final assistant text, and error reasons without requiring Pi
@@ -86,7 +86,7 @@ export class WorkerEventStream {
     return changed;
   }
 
-  /** Flush any trailing partial line when the child stdout closes. */
+  /** Flush any trailing partial line when the worker stdout closes. */
   flush(): void {
     const rest = this.buffer.trim();
     this.buffer = "";

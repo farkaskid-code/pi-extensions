@@ -1,9 +1,9 @@
 /**
- * Shared orchestrator types for child processes, manager events, and tool
+ * Shared orchestrator types for worker processes, manager events, and tool
  * result formatting.
  */
 
-export type ChildStatus =
+export type WorkerStatus =
   | "running"
   | "waiting_for_answer"
   | "completed"
@@ -11,17 +11,17 @@ export type ChildStatus =
   | "timeout"
   | "cancelled";
 
-export interface ChildQuestion {
+export interface WorkerQuestion {
   id: string;
   question: string;
   context?: string;
   options?: string[];
 }
 
-export interface ChildResult {
-  childId: string;
+export interface WorkerResult {
+  workerId: string;
   title?: string;
-  status: ChildStatus;
+  status: WorkerStatus;
   text: string;
   error?: string;
   model?: string;
@@ -45,10 +45,10 @@ export interface ChildResult {
   elapsedMs: number;
 }
 
-export interface ChildSummary {
-  childId: string;
+export interface WorkerSummary {
+  workerId: string;
   title?: string;
-  status: ChildStatus;
+  status: WorkerStatus;
   elapsedMs: number;
   turns: number;
   toolCalls: number;
@@ -57,34 +57,34 @@ export interface ChildSummary {
   pid?: number;
 }
 
-export type ChildEvent =
+export type WorkerEvent =
   | {
       type: "question";
-      childId: string;
+      workerId: string;
       title?: string;
-      question: ChildQuestion;
+      question: WorkerQuestion;
     }
   | {
       type: "completed" | "failed" | "timeout" | "cancelled";
-      childId: string;
+      workerId: string;
       title?: string;
-      result: ChildResult;
+      result: WorkerResult;
     };
 
 export type ManagerEvent =
-  | ChildEvent
+  | WorkerEvent
   | {
       type: "spawned";
-      childId: string;
+      workerId: string;
       title?: string;
     }
   | {
       type: "needs_answer";
-      children: ChildSummary[];
+      workers: WorkerSummary[];
     }
   | {
       type: "timeout_wait";
-      active: ChildSummary[];
+      active: WorkerSummary[];
     }
   | {
       type: "idle";
