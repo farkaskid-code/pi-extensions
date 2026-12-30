@@ -1,6 +1,6 @@
 {
   "name": "pi-orchestrator",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "private": true,
   "description": "Work orchestrator mode: user-facing orchestrator delegates work to headless Pi workers with question bubbling.",
   "keywords": [

@@ -16,6 +16,11 @@ describe("awareness formatting", () => {
     expect(formatTokens(12345)).toBe("12.3k");
     expect(formatTokens(1_500_000)).toBe("1.5M");
     expect(formatTokens(-5)).toBe("0");
+    expect(formatTokens(999_999)).toBe("999.9k");
+    expect(formatTokens(999_500)).toBe("999.5k");
+    expect(formatTokens(999_949)).toBe("999.9k");
+    expect(formatTokens(999_950)).toBe("999.9k");
+    expect(formatTokens(999_999_999)).toBe("999.9M");
   });
 
   it("formats elapsed time", () => {

@@ -71,6 +71,19 @@ describe("computeTotals", () => {
 		expect(acc.totals).toMatchObject({ input: 10, output: 5, cacheRead: 2, cacheWrite: 1, cost: 0.5 });
 	});
 
+	it("sums a usage entry and an assistant message distinctly", () => {
+		// Distinct entry kinds must both count: a `usage` entry and an
+		// assistant message with usage are separate calls, not duplicates.
+		const acc = computeTotals([
+			{ type: "usage", usage: { input: 10, output: 5, cacheRead: 2, cacheWrite: 1, cost: { total: 0.5 } } },
+			{ type: "message", message: { role: "assistant", usage: { input: 20, output: 7, cacheRead: 3, cacheWrite: 0, cost: { total: 0.25 } } } },
+		] as unknown as Entries);
+		expect(acc.totals).toMatchObject({ input: 30, output: 12, cacheRead: 5, cacheWrite: 1, cost: 0.75 });
+		// Only the assistant message feeds the recent-prompt window.
+		expect(acc.totals.recentPromptTokens).toBe(23);
+		expect(acc.totals.recentCacheRead).toBe(3);
+	});
+
 	it("folds assistant messages and tracks the cache-hit window", () => {
 		const msg = (usage: Record<string, unknown>) => ({ type: "message", message: { role: "assistant", usage } });
 		const entries = Array.from({ length: 7 }, () =>

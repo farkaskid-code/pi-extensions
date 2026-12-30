@@ -206,6 +206,23 @@ export function parseSerialEnv(env: Record<string, string | undefined>): boolean
 }
 
 /**
+ * Decide whether orchestrator mode should be enabled on `session_start`.
+ * An explicit `--orchestrator` flag always wins; otherwise a persisted
+ * on/off decision (including persisted off) takes precedence over
+ * `defaultEnabled`, so a user who disabled the mode is not re-enabled
+ * by config on the next session.
+ */
+export function shouldEnableOnSessionStart(
+  persistedEnabled: unknown,
+  flagEnabled: boolean,
+  defaultEnabled: boolean,
+): boolean {
+  if (flagEnabled) return true;
+  if (typeof persistedEnabled === "boolean") return persistedEnabled;
+  return defaultEnabled;
+}
+
+/**
  * Resolve the concrete `--model` spec passed to a worker `pi` CLI.
  * `"inherit"` resolves to the parent's active model (`provider/id`), or
  * `undefined` if no active model is available.

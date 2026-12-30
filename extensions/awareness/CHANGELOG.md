@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 - 2026-12-30
+
+- Fixed `formatTokens` rounding edge: 999,999 no longer renders as `1000.0k` (now `999.9k`; same cap applied at the `M` boundary).
+
 ## 0.1.0 - 2026-12-19
 
 Initial release.

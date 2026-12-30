@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.0 - 2026-12-30
+
+- Fixed `session_start` re-enabling orchestrator mode when `defaultEnabled` is true despite a persisted `enabled: false` decision. Persisted on/off now takes precedence over `defaultEnabled` (explicit `--orchestrator` still overrides), via the pure `shouldEnableOnSessionStart` helper with regression tests.
+
 ## 0.23.0
 
 - `delegate` progress lines no longer include elapsed time (`worker (Qwen 4 · quick): edit src/a.ts`); streamed progress updates now carry `elapsedMs` in their details so the TUI status row can show elapsed time instead.

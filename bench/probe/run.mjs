@@ -103,14 +103,16 @@ function runPi({ prompt, cwd, agentDir, model, thinking, timeoutMs, extensions =
       "--print", prompt,
     ];
     const started = Date.now();
-    const child = spawn("pi", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("pi", args, { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    const killGroup = () => {
+      try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+      killGroup();
     }, timeoutMs);
     child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
     child.stderr.on("data", (d) => { stderr += d.toString("utf8"); });
