@@ -5,6 +5,7 @@
 
 import { execFile } from "node:child_process";
 import {
+  BINARY_CACHE_TTL_MS,
   DEFAULT_DIAGNOSTICS_WAIT_MS,
   DEFAULT_MAX_FILE_SIZE,
   DEFAULT_QUIET_MS,
@@ -69,16 +70,34 @@ const RULE_DEFAULTS = {
   settings: {},
 };
 
-const tscLspSupport = new Map<string, Promise<boolean>>();
+interface TscLspCacheEntry {
+  promise: Promise<boolean>;
+  expires: number;
+}
+
+const tscLspSupport = new Map<string, TscLspCacheEntry>();
+
+/**
+ * Return the cached probe for `binary` if it is still fresh; drop and
+ * return `undefined` once it has expired so a tsc upgrade mid-session
+ * is re-probed. Mirrors the binary-cache TTL in `resolve.ts`.
+ */
+export function cachedTscLspSupport(binary: string, now = Date.now()): Promise<boolean> | undefined {
+  const entry = tscLspSupport.get(binary);
+  if (!entry) return undefined;
+  if (entry.expires > now) return entry.promise;
+  tscLspSupport.delete(binary);
+  return undefined;
+}
 
 /**
  * `tsc --lsp` only exists in the native compiler (TypeScript 7+), and the flag
  * is undocumented in `--help`, so the only reliable test is the version.
- * The probe is cached per binary; callers race it against a short budget so a
- * hung compiler cannot stall the tool result.
+ * The probe is cached per binary for `BINARY_CACHE_TTL_MS`; callers race it
+ * against a short budget so a hung compiler cannot stall the tool result.
  */
-function supportsTscLsp(binary: string): Promise<boolean> {
-  const cached = tscLspSupport.get(binary);
+export function supportsTscLsp(binary: string): Promise<boolean> {
+  const cached = cachedTscLspSupport(binary);
   if (cached) return cached;
   const probe = new Promise<boolean>((resolve) => {
     try {
@@ -99,7 +118,7 @@ function supportsTscLsp(binary: string): Promise<boolean> {
       resolve(false);
     }
   });
-  tscLspSupport.set(binary, probe);
+  tscLspSupport.set(binary, { promise: probe, expires: Date.now() + BINARY_CACHE_TTL_MS });
   return probe;
 }
 

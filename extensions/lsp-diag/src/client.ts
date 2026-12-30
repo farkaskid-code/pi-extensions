@@ -440,8 +440,6 @@ export class LspClient {
   }
 
   initialize(rootUri: string, rootPath: string, signal?: AbortSignal): Promise<void> {
-    this.rootUri = rootUri;
-    this.rootPath = rootPath;
     if (!this.initPromise) {
       this.initPromise = (async () => {
         await this.request(
@@ -483,6 +481,10 @@ export class LspClient {
           this.startupTimeoutMs,
           signal,
         );
+        // Only record roots after a successful initialize; a failed attempt
+        // must not leave stale roots for `workspace/workspaceFolders`.
+        this.rootUri = rootUri;
+        this.rootPath = rootPath;
         this.notify("initialized", {});
         if (
           this.settings &&

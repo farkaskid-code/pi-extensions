@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	BUILTIN_RULES,
+	cachedTscLspSupport,
 	extensionsFromInclude,
 	mergeRules,
 	normalizeExtension,
@@ -9,9 +10,10 @@ import {
 	ruleFromConfig,
 	ruleMatches,
 	sanitizeServer,
+	supportsTscLsp,
 	timeoutNumber,
 } from "../extensions/lsp-diag/src/lib/config.ts";
-import { DEFAULT_STARTUP_TIMEOUT_MS, MAX_TIMEOUT_MS } from "../extensions/lsp-diag/src/lib/limits.ts";
+import { BINARY_CACHE_TTL_MS, DEFAULT_STARTUP_TIMEOUT_MS, MAX_TIMEOUT_MS } from "../extensions/lsp-diag/src/lib/limits.ts";
 
 describe("positiveNumber / timeoutNumber", () => {
 	it("rejects non-positive and non-finite numbers", () => {
@@ -172,5 +174,15 @@ describe("BUILTIN_RULES", () => {
 		const tsc = BUILTIN_RULES.find((rule) => rule.id === "tsc")!;
 		expect(tsc.diagnosticsMode).toBe("pull");
 		expect(typeof tsc.accepts).toBe("function");
+	});
+});
+
+describe("supportsTscLsp cache TTL", () => {
+	it("reuses a fresh probe and expires it after the TTL", async () => {
+		const binary = "definitely-not-a-real-tsc-binary-xyz";
+		const probe = supportsTscLsp(binary);
+		expect(await probe).toBe(false);
+		expect(cachedTscLspSupport(binary)).toBe(probe);
+		expect(cachedTscLspSupport(binary, Date.now() + BINARY_CACHE_TTL_MS + 1)).toBeUndefined();
 	});
 });

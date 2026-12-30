@@ -17,8 +17,16 @@ export interface TurnMetrics {
 
 export function formatTokens(value: number): string {
   if (!Number.isFinite(value) || value < 0) return "0";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  if (value >= 1_000_000) {
+    const m = (value / 1_000_000).toFixed(1);
+    // Rounding just below 1e9 would claim 1000.0M; stay below the next unit.
+    return m === "1000.0" ? "999.9M" : `${m}M`;
+  }
+  if (value >= 1_000) {
+    const k = (value / 1_000).toFixed(1);
+    // 999,999 rounds to 1000.0k; cap just below 1M instead.
+    return k === "1000.0" ? "999.9k" : `${k}k`;
+  }
   return String(Math.round(value));
 }
 

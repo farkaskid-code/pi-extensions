@@ -1,6 +1,6 @@
 {
   "name": "pi-awareness",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Model awareness: per-turn status footer (turn, context, tokens, elapsed) and line-numbered read output. Zero LLM tools, zero prompt tokens.",
   "keywords": ["pi-package"],

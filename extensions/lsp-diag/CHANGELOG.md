@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 - 2026-12-30
+
+- `deliver` now only clears `pool.failures` when a diagnostic block actually exists, not on empty/warning-only deliveries.
+- `supportsTscLsp` probe cache now expires after `BINARY_CACHE_TTL_MS` (60s) so a tsc upgrade mid-session is re-probed.
+- `LspClient.initialize` only records `rootUri`/`rootPath` after a successful initialize, so a failed attempt no longer leaves stale roots.
+
 ## 0.2.3
 
 - Pre-warm the language server in the background on the first `read` of a matching source file so it is initialized before the first `write`/`edit`.

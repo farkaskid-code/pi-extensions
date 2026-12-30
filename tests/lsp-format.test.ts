@@ -119,6 +119,15 @@ describe("formatDiagnosticBlock", () => {
 		expect(formatDiagnosticBlock("tsc", diagnostics)?.header).toBe("tsc diagnostics:");
 	});
 
+	it("returns undefined for empty deliveries when errorsOnly is set (failure-clearing gate)", () => {
+		// `deliver` only clears `pool.failures` when a block exists; this is
+		// the pure seam for that decision.
+		expect(formatDiagnosticBlock("tsc", [], "src/a.ts", { errorsOnly: true })).toBeUndefined();
+		expect(
+			formatDiagnosticBlock("tsc", [diagnostic({ severity: 2 })], "src/a.ts", { errorsOnly: true }),
+		).toBeUndefined();
+	});
+
 	it("filters out warnings when errorsOnly is set", () => {
 		expect(isErrorDiagnostic(diagnostic({ severity: 1 }))).toBe(true);
 		expect(isErrorDiagnostic(diagnostic())).toBe(true);

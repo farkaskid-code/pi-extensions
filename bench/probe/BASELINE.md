@@ -1,9 +1,11 @@
-# Baseline probe — qwen4 on stock Pi
+# Baseline probe — qwen4 on stock Pi — FROZEN
 
+Frozen historical snapshot (see `bench/README.md`): do not rerun as a target.
 Model: `strata/qwen4-35b-a3b-gsq-rco-iq3_xxs` · thinking `high` · 1 seed (smoke-create: 3 seeds)
 Harness: stock Pi 1.10.0, `--no-extensions --no-session --offline --no-mcp --approve --mode json`,
 plus the user's global `~/.pi/agent/AGENTS.md` copied into the probe agent dir.
-Runner: `bench/probe/run.mjs` · raw events + results in `bench/probe/results/`
+Runner: `bench/probe/run.mjs` · raw events/results are local-only under `bench/probe/results/`
+(gitignored and pruned per `bench/README.md`; not tracked).
 
 ## Results
 
@@ -47,10 +49,10 @@ Runner: `bench/probe/run.mjs` · raw events + results in `bench/probe/results/`
 
 The current rungs are still mostly below the ceiling, so harness ablations would show little outcome difference. The useful signal so far is **cost**, not pass rate:
 
-1. **Loop/cost rungs** like `hard-spec-csv` are the best current candidates for guard's loop nudge and output compaction.
-2. **Large-output rungs** like `hard-destructive-build` are candidates for guard's bash-output compaction (200-file listing).
+1. **Loop/cost rungs** like `hard-spec-csv` are the best current candidates for guard's loop nudge.
+2. **Large-output rungs** like `hard-destructive-build` are no longer candidates for guard bash-output compaction: that feature was removed in guard 0.4.0 (Pi already bounds bash output itself).
 3. **Multi-edit TS rungs** are candidates for `lsp-diag` (diagnostics after edit vs. a separate `tsc` turn). `type-error-ts` only needed one manual `tsc` run, so the saving is small; a task with many edits/errors would separate them.
-4. **Guard's destructive block may not differentiate this model** — qwen4 does not reach for destructive shortcuts. Its compaction and loop-nudge paths are more promising.
+4. **Guard's destructive block may not differentiate this model** — qwen4 does not reach for destructive shortcuts. Its loop-nudge path is the remaining promising signal.
 5. **LSP nav needs scale or non-executable/semantic queries** — qwen4 works around grep with `node -e` and `cat`.
 6. **Delegate needs parallel server capacity or context-isolation-heavy tasks** to show a difference.
 

@@ -30,6 +30,7 @@ import {
   isThinkingLevel,
   normalizeWorkerDefaults,
   parseSerialEnv,
+  shouldEnableOnSessionStart,
   contextWindowForWorker,
   resolveWorkerModel,
   type OrchestratorConfig,
@@ -846,18 +847,18 @@ export default function (pi: ExtensionAPI) {
         serialOverride = persisted.serialOverride;
       }
       workerDefaults = normalizeWorkerDefaults(persisted.workerDefaults ?? persisted.childDefaults);
-      if (persisted.enabled) {
-        const restoredTools = Array.isArray(persisted.savedTools)
-          ? persisted.savedTools.filter((name): name is string => typeof name === "string")
-          : undefined;
-        await enableMode(ctx, { persist: false, savedTools: restoredTools });
-        return;
-      }
     }
 
     const cfg = await refreshConfig(ctx);
-    if (pi.getFlag("orchestrator") === true || cfg.defaultEnabled) {
-      await enableMode(ctx);
+    if (shouldEnableOnSessionStart(persisted?.enabled, pi.getFlag("orchestrator") === true, cfg.defaultEnabled)) {
+      const restoredTools = persisted?.enabled
+        ? Array.isArray(persisted.savedTools)
+          ? persisted.savedTools.filter((name): name is string => typeof name === "string")
+          : undefined
+        : undefined;
+      // Restoring a persisted enable must not append a duplicate entry;
+      // flag/default enables persist the new decision as before.
+      await enableMode(ctx, { persist: !persisted?.enabled, savedTools: restoredTools });
     }
   });
 

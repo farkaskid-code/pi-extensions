@@ -8,6 +8,7 @@ import {
   mergeOrchestratorConfig,
   normalizeConfigPatch,
   parseSerialEnv,
+  shouldEnableOnSessionStart,
   contextWindowForWorker,
   resolveModel,
   resolveModelForWorker,
@@ -115,6 +116,25 @@ describe("mergeOrchestratorConfig and env overrides", () => {
       thinking: "low",
       debugDir: "/tmp/orch-debug",
     });
+  });
+});
+
+describe("shouldEnableOnSessionStart", () => {
+  it("persisted off blocks defaultEnabled, flag still overrides", () => {
+    expect(shouldEnableOnSessionStart(false, false, true)).toBe(false);
+    expect(shouldEnableOnSessionStart(false, true, true)).toBe(true);
+    expect(shouldEnableOnSessionStart(false, true, false)).toBe(true);
+  });
+
+  it("persisted on wins over defaultEnabled off", () => {
+    expect(shouldEnableOnSessionStart(true, false, false)).toBe(true);
+    expect(shouldEnableOnSessionStart(true, false, true)).toBe(true);
+  });
+
+  it("falls back to defaultEnabled when nothing was persisted", () => {
+    expect(shouldEnableOnSessionStart(undefined, false, true)).toBe(true);
+    expect(shouldEnableOnSessionStart(undefined, false, false)).toBe(false);
+    expect(shouldEnableOnSessionStart(undefined, true, false)).toBe(true);
   });
 });
 

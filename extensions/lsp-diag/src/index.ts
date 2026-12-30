@@ -237,13 +237,16 @@ export default function (pi: ExtensionAPI) {
       };
 
       const deliver = (diagnostics: LspDiagnostic[], late: boolean): string | undefined => {
-        // Only reset backoff when the server is still healthy; a crash during
-        // delivery must not clear the failure record.
-        if (!client.isClosed) pool.failures.clear(pool.clientKey(rule, projectRoot));
         const block = formatDiagnosticBlock(client.binaryName, diagnostics, filePath, {
           errorsOnly: true,
         });
+        // Only clear backoff when a diagnostic block actually exists; an
+        // empty/warning-only delivery must not reset the failure record.
+        // Also only reset backoff when the server is still healthy; a crash
+        // during delivery must not clear the failure record (delivery still
+        // proceeds below).
         if (!block) return undefined;
+        if (!client.isClosed) pool.failures.clear(pool.clientKey(rule, projectRoot));
         const summary = `${block.header}\n${block.body}`;
         silentTimeouts.delete(pool.clientKey(rule, projectRoot));
         try {
