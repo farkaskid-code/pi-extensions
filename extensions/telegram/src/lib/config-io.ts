@@ -72,6 +72,11 @@ export async function saveTelegramConfig(
   await rename(tmp, filePath);
 }
 
+/** Debug logging for lock decisions, gated on `PI_TELEGRAM_DEBUG`. */
+function debugLog(message: string): void {
+  if (process.env.PI_TELEGRAM_DEBUG?.trim()) console.error(`[telegram-lock] ${message}`);
+}
+
 function lockJson(lock: PollLock): string {
   return JSON.stringify(lock, null, 2) + "\n";
 }
@@ -81,6 +86,16 @@ async function writeLockAtomic(lockPath: string, lock: PollLock): Promise<void> 
   const tmp = `${lockPath}.tmp`;
   await writeFile(tmp, lockJson(lock), { encoding: "utf8", mode: 0o600 });
   await rename(tmp, lockPath);
+}
+
+/** Read the current lock file, or null when missing/corrupt. */
+export async function readPollLock(path?: string): Promise<PollLock | null> {
+  const lockPath = path ?? resolveLockPath();
+  try {
+    return parsePollLock(JSON.parse(await readFile(lockPath, "utf8")));
+  } catch {
+    return null;
+  }
 }
 
 async function readLock(lockPath: string): Promise<PollLock | null> {
@@ -116,15 +131,20 @@ export async function acquirePollLock(path?: string, sessionId = ""): Promise<bo
     } finally {
       await handle.close();
     }
+    debugLog(`acquired fresh lock ${lockPath} (pid ${process.pid})`);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      debugLog(`acquire failed (non-EEXIST: ${(error as NodeJS.ErrnoException).code ?? error})`);
+      return false;
+    }
   }
   // A lock already exists: take over only if stale, refresh only if ours.
   const existing = await readLock(lockPath);
   if (existing && isOurLock(existing, sessionId)) {
     try {
       await writeLockAtomic(lockPath, { ...existing, heartbeatAt: Date.now() });
+      debugLog(`refreshed own lock ${lockPath} (pid ${process.pid})`);
       return true;
     } catch {
       return false;
@@ -133,11 +153,19 @@ export async function acquirePollLock(path?: string, sessionId = ""): Promise<bo
   if (existing === null || isStale(existing, Date.now(), isProcessAlive(existing.pid))) {
     try {
       await writeLockAtomic(lockPath, { ...fresh, startedAt: Date.now(), heartbeatAt: Date.now() });
+      debugLog(
+        existing === null
+          ? `took over missing/corrupt lock ${lockPath} (pid ${process.pid})`
+          : `took over stale lock ${lockPath} (holder pid ${existing.pid}, alive ${isProcessAlive(existing.pid)}, heartbeat age ${Date.now() - existing.heartbeatAt}ms)`,
+      );
       return true;
     } catch {
       return false;
     }
   }
+  debugLog(
+    `refused: held by pid ${existing!.pid} (session ${existing!.sessionId}, heartbeat age ${Date.now() - existing!.heartbeatAt}ms)`,
+  );
   return false;
 }
 
@@ -145,7 +173,10 @@ export async function acquirePollLock(path?: string, sessionId = ""): Promise<bo
 export async function refreshPollLock(path?: string, sessionId = ""): Promise<boolean> {
   const lockPath = path ?? resolveLockPath();
   const existing = await readLock(lockPath);
-  if (!existing || !isOurLock(existing, sessionId)) return false;
+  if (!existing || !isOurLock(existing, sessionId)) {
+    debugLog(`heartbeat refresh failed: ${existing ? `held by pid ${existing.pid}` : "no lock file"}`);
+    return false;
+  }
   try {
     await writeLockAtomic(lockPath, { ...existing, heartbeatAt: Date.now() });
     return true;

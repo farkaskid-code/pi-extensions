@@ -20,6 +20,7 @@ import { isPollingConfigured, MAX_MESSAGE_CHARS, type TelegramConfig } from "./l
 import {
   acquirePollLock,
   loadTelegramConfig,
+  readPollLock,
   refreshPollLock,
   releasePollLock,
   resolveLockPath,
@@ -313,7 +314,13 @@ export default function (pi: ExtensionAPI) {
         startPolling();
         ctx.ui.notify("telegram: polling started", "info");
       } else {
-        ctx.ui.notify("telegram: polling already active in another session", "info");
+        const holder = await readPollLock(path);
+        ctx.ui.notify(
+          holder
+            ? `telegram: polling already active in another session (pid ${holder.pid})`
+            : "telegram: polling already active in another session",
+          "info",
+        );
       }
     } else if (config.enabled) {
       ctx.ui.notify(
