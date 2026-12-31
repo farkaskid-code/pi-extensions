@@ -1,0 +1,13 @@
+{
+  "name": "pi-telegram",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Drive the live Pi session from Telegram via long polling (owner-only, text only in v1).",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
