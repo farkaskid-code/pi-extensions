@@ -113,7 +113,14 @@ export default function (pi: ExtensionAPI) {
   function startHeartbeat(): void {
     clearHeartbeat();
     heartbeatTimer = setInterval(() => {
-      void refreshPollLock(lockPath ?? undefined, currentSessionId);
+      void refreshPollLock(lockPath ?? undefined, currentSessionId).then((ok) => {
+        // Lock lost (taken over after going stale): stop polling so
+        // exactly one process polls at a time.
+        if (!ok) {
+          isPoller = false;
+          stopPolling();
+        }
+      });
     }, LOCK_HEARTBEAT_MS);
   }
 

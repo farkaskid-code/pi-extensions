@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -66,7 +67,8 @@ describe("poll lock file operations", () => {
       // Second acquire by the same pid/session refreshes instead of failing.
       expect(await acquirePollLock(lockPath, "sess-1")).toBe(true);
       expect(await refreshPollLock(lockPath, "sess-1")).toBe(true);
-      expect(await refreshPollLock(lockPath, "other")).toBe(false);
+      // Refresh is pid-only: a session switch refreshes the same lock.
+      expect(await refreshPollLock(lockPath, "other")).toBe(true);
       // Release only matches our pid/session.
       expect(await releasePollLock(lockPath, process.pid, "other")).toBe(false);
       expect(await releasePollLock(lockPath, process.pid, "sess-1")).toBe(true);
@@ -74,11 +76,48 @@ describe("poll lock file operations", () => {
     });
   });
 
-  it("refuses a second session while the first holds a fresh lock", async () => {
+  it("refuses a foreign process while the first holds a fresh lock", async () => {
+    await withTempDir(async (d) => {
+      const lockPath = join(d, "telegram.json.lock");
+      const holder = spawn("sleep", ["60"]);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await writeFile(
+          lockPath,
+          JSON.stringify(
+            { pid: holder.pid, sessionId: "holder", startedAt: Date.now(), heartbeatAt: Date.now() },
+            null,
+            2,
+          ) + "\n",
+        );
+        expect(await acquirePollLock(lockPath, "second")).toBe(false);
+      } finally {
+        holder.kill();
+      }
+    });
+  });
+
+  it("takes over a dead holder's lock", async () => {
+    await withTempDir(async (d) => {
+      const lockPath = join(d, "telegram.json.lock");
+      await writeFile(
+        lockPath,
+        JSON.stringify(
+          { pid: 999_999, sessionId: "dead", startedAt: Date.now(), heartbeatAt: Date.now() },
+          null,
+          2,
+        ) + "\n",
+      );
+      expect(await acquirePollLock(lockPath, "second")).toBe(true);
+    });
+  });
+
+  it("refreshes our own lock across a session switch (same pid, new sessionId)", async () => {
     await withTempDir(async (d) => {
       const lockPath = join(d, "telegram.json.lock");
       expect(await acquirePollLock(lockPath, "sess-1")).toBe(true);
-      expect(await acquirePollLock(lockPath, "sess-2")).toBe(false);
+      expect(await acquirePollLock(lockPath, "sess-2")).toBe(true);
+      expect(await refreshPollLock(lockPath, "sess-2")).toBe(true);
     });
   });
 

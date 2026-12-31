@@ -91,8 +91,12 @@ async function readLock(lockPath: string): Promise<PollLock | null> {
   }
 }
 
-function isOurLock(lock: PollLock, sessionId: string): boolean {
-  return lock.pid === process.pid && lock.sessionId === sessionId;
+function isOurLock(lock: PollLock, _sessionId: string): boolean {
+  // PID alone identifies our lock: a session switch within one process
+  // (new/resume/reload) must be able to refresh it even with a new
+  // sessionId. (Release still checks sessionId, so a shutdown that
+  // races a new session_start cannot delete the new session's lock.)
+  return lock.pid === process.pid;
 }
 
 /**
