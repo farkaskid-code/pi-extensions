@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- `/status` now shows context usage (`ctx.getContextUsage()`: tokens / window, percent) and compaction history (count, last reason, tokens before, age; failures shown as failed/aborted).
+
 ## 0.1.1
 
 - Pairing no longer overwrites an existing `ownerId`; pairing is refused

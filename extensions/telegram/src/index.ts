@@ -26,6 +26,7 @@ import {
   takeNextPrompt,
   type PromptQueue,
 } from "./lib/queue.ts";
+import { countCompactions, formatStatus, type CompactionState } from "./lib/status.ts";
 
 const POLL_TIMEOUT_S = 30;
 const MAX_BACKOFF_MS = 5_000;
@@ -37,6 +38,7 @@ export default function (pi: ExtensionAPI) {
   let pairing: PairingChallenge | null = null;
   let queue: PromptQueue = [];
   let replyBuffer = "";
+  let compaction: CompactionState = { count: 0 };
   let pollAbort: AbortController | null = null;
   let polling = false;
   let pollRun = 0;
@@ -171,7 +173,15 @@ export default function (pi: ExtensionAPI) {
         const model = ctx?.model ? `${ctx.model.provider}/${ctx.model.id}` : "unknown";
         await sendTelegram(
           chatId,
-          `status: ${ctx?.isIdle() ? "idle" : "busy"} | queued ${queue.length} | model ${model} | enabled ${config?.enabled ?? false}`,
+          formatStatus({
+            idle: ctx?.isIdle() ?? true,
+            queued: queue.length,
+            model,
+            enabled: config?.enabled ?? false,
+            usage: ctx?.getContextUsage(),
+            compaction,
+            now: Date.now(),
+          }),
         );
         break;
       }
@@ -200,6 +210,7 @@ export default function (pi: ExtensionAPI) {
     replyBuffer = "";
     lastChatId = null;
     pairing = null;
+    compaction = { count: countCompactions(ctx) };
     config = await loadTelegramConfig();
     stopPolling();
     if (isPollingConfigured(config)) {
@@ -215,6 +226,30 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_shutdown", () => {
     stopPolling();
+  });
+
+  pi.on("session_compact", (event) => {
+    compaction = {
+      count: compaction.count + 1,
+      last: {
+        reason: event.reason,
+        tokensBefore: event.compactionEntry.tokensBefore,
+        at: Date.now(),
+        failed: false,
+      },
+    };
+  });
+
+  pi.on("session_compact_failed", (event) => {
+    compaction = {
+      count: compaction.count,
+      last: {
+        reason: event.reason,
+        at: Date.now(),
+        failed: true,
+        errorMessage: event.aborted ? "aborted" : event.errorMessage,
+      },
+    };
   });
 
   pi.on("message_update", (event) => {
