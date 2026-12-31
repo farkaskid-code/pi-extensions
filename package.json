@@ -12,6 +12,7 @@
       "./extensions/lsp-nav.ts",
       "./extensions/orchestrator.ts",
       "./extensions/prompt-calibration.ts",
+      "./extensions/telegram.ts",
       "./extensions/ui-changes.ts"
     ]
   },

@@ -61,6 +61,12 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 - Config: `~/.pi/agent/prompt-calibration.json`, trusted `<cwd>/.pi/prompt-calibration.json`, env `PI_PROMPT_CALIBRATION_DOCS` / `PI_PROMPT_CALIBRATION_PROFILES_FILE`, CLI `--pi-docs`, command `/pi-docs on|off`.
 - Profiles are the source of truth for guidelines; remove `~/.pi/agent/AGENTS.md` to avoid duplication.
 
+### telegram
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `updates.ts`, `chunk.ts`, `pairing.ts`, `queue.ts`). Sibling imports use explicit `.ts` extensions.
+- In-process only: long polling starts on `session_start`, stops on `session_shutdown`, and resumes from persisted `lastUpdateId`. Zero LLM tools.
+- Owner-only and fail-closed: without a bot token polling does not run; without an owner only a live pairing code is accepted. The token is never printed or sent into Telegram chats.
+- v1 is text only (photos stubbed as "not supported yet"); downloads capped at 20 MB when media lands. Polling/wiring is manual-smoke only: `pi -e ./extensions/telegram` with a real bot.
+
 ### awareness
 - Module layout: `src/index.ts` (wiring only), `src/lib/format.ts` (pure formatting). Sibling imports use explicit `.ts` extensions.
 - Zero LLM tools, zero prompt tokens. `tool_result` only: prefixes `read` output with absolute line numbers (`12│ ...`) and appends a one-line `[status]` footer once per turn (turn, context usage, cumulative tokens/cost, elapsed).
