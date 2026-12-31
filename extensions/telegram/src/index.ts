@@ -3,7 +3,7 @@
  *
  * In-process only: polling starts on `session_start` and stops on
  * `session_shutdown`. Incoming owner text becomes prompts via
- * `ctx.sendUserMessage` (queued while busy, drained on `agent_end`);
+ * `pi.sendUserMessage` (queued while busy, drained on `agent_end`);
  * assistant `text_delta`s accumulate and are flushed, chunked at 4096
  * chars, on `agent_end`. `/stop` aborts the current run.
  *
@@ -17,12 +17,27 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { chunkText } from "./lib/chunk.ts";
 import { isFromOwner, parseTelegramUpdates, type ParsedUpdate } from "./lib/updates.ts";
 import { isPollingConfigured, MAX_MESSAGE_CHARS, type TelegramConfig } from "./lib/config.ts";
-import { loadTelegramConfig, saveTelegramConfig } from "./lib/config-io.ts";
-import { canAcceptPairing, createPairingChallenge, isPairingValid, type PairingChallenge } from "./lib/pairing.ts";
+import {
+  acquirePollLock,
+  loadTelegramConfig,
+  refreshPollLock,
+  releasePollLock,
+  resolveLockPath,
+  saveTelegramConfig,
+} from "./lib/config-io.ts";
+import {
+  canAcceptPairing,
+  createPairingChallenge,
+  isPairingValid,
+  PAIRING_MAX_ATTEMPTS,
+  type PairingChallenge,
+} from "./lib/pairing.ts";
+import { LOCK_HEARTBEAT_MS } from "./lib/lock.ts";
 import {
   appendReplyDelta,
   enqueuePrompt,
   flushReply,
+  peekNextPrompt,
   takeNextPrompt,
   type PromptQueue,
 } from "./lib/queue.ts";
@@ -42,11 +57,20 @@ export default function (pi: ExtensionAPI) {
   let pollAbort: AbortController | null = null;
   let polling = false;
   let pollRun = 0;
+  let isPoller = false;
+  let lockPath: string | null = null;
+  let currentSessionId = "";
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let pairingAttempts = 0;
 
   async function persist(): Promise<void> {
-    if (!config) return;
+    if (!config || !isPoller) return;
     try {
-      await saveTelegramConfig(config);
+      // Never write the env token to disk: persist a blank-token copy
+      // when the in-memory token came from PI_TELEGRAM_BOT_TOKEN.
+      const envToken = process.env.PI_TELEGRAM_BOT_TOKEN?.trim();
+      const toSave = envToken && config.botToken === envToken ? { ...config, botToken: "" } : config;
+      await saveTelegramConfig(toSave);
     } catch {
       // Persisting lastUpdateId is best-effort; polling continues regardless.
     }
@@ -60,11 +84,13 @@ export default function (pi: ExtensionAPI) {
     const base = apiBase();
     if (!base) return;
     try {
-      await fetch(`${base}/sendMessage`, {
+      const res = await fetch(`${base}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, text }),
+        signal: AbortSignal.timeout(10_000),
       });
+      if (!res.ok) throw new Error(`sendMessage ${res.status}`);
     } catch {
       // Telegram delivery is best-effort; the session keeps running.
     }
@@ -75,6 +101,37 @@ export default function (pi: ExtensionAPI) {
     pollRun++;
     pollAbort?.abort();
     pollAbort = null;
+  }
+
+  function clearHeartbeat(): void {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function startHeartbeat(): void {
+    clearHeartbeat();
+    heartbeatTimer = setInterval(() => {
+      void refreshPollLock(lockPath ?? undefined, currentSessionId);
+    }, LOCK_HEARTBEAT_MS);
+  }
+
+  function sessionIdOf(ctx: ExtensionContext | undefined): string {
+    try {
+      return ctx?.sessionManager.getSessionId?.() ?? "";
+    } catch {
+      return "";
+    }
+  }
+
+  async function releasePollerLock(): Promise<void> {
+    clearHeartbeat();
+    if (isPoller && lockPath) {
+      await releasePollLock(lockPath, process.pid, currentSessionId);
+    }
+    isPoller = false;
+    lockPath = null;
   }
 
   function startPolling(): void {
@@ -103,14 +160,16 @@ export default function (pi: ExtensionAPI) {
         const updates = parseTelegramUpdates(await res.json());
         backoffMs = 1_000;
         for (const update of updates) {
+          if (!polling || run !== pollRun) break;
           if (update.updateId > config.lastUpdateId) config.lastUpdateId = update.updateId;
           try {
             await handleUpdate(update);
           } catch {
             // One bad update must not stall polling.
           }
+          // Persist after EACH handled update so a crash loses nothing.
+          await persist();
         }
-        if (updates.length > 0) await persist();
       } catch {
         clearTimeout(timer);
         if (!polling || run !== pollRun) break;
@@ -129,14 +188,34 @@ export default function (pi: ExtensionAPI) {
       isPairingValid(pairing, update.text.trim(), Date.now())
     ) {
       pairing = null;
+      pairingAttempts = 0;
       config = { ...(config ?? { botToken: "", ownerId: null, enabled: true, lastUpdateId: update.updateId }), ownerId: update.fromId };
       lastChatId = update.chatId;
       await persist();
       await sendTelegram(update.chatId, "Paired. Send me a message to start.");
       return;
     }
+    // Brute-force guard: count invalid 6-digit attempts against a live
+    // challenge; at the limit the challenge is cleared and /telegram pair
+    // must be run again.
+    if (
+      update.kind === "text" &&
+      pairing !== null &&
+      Date.now() < pairing.expiresAt &&
+      /^\d{6}$/.test(update.text.trim())
+    ) {
+      pairingAttempts++;
+      if (pairingAttempts >= PAIRING_MAX_ATTEMPTS) {
+        pairing = null;
+        pairingAttempts = 0;
+      }
+    }
     if (!isFromOwner(update.fromId, config?.ownerId ?? null)) {
-      await sendTelegram(update.chatId, "Sorry, this bot is paired to another user.");
+      // Without an owner, drop non-pairing spam silently; only refuse
+      // when an owner is configured.
+      if (config?.ownerId !== null) {
+        await sendTelegram(update.chatId, "Sorry, this bot is paired to another user.");
+      }
       return;
     }
     lastChatId = update.chatId;
@@ -210,12 +289,25 @@ export default function (pi: ExtensionAPI) {
     replyBuffer = "";
     lastChatId = null;
     pairing = null;
+    pairingAttempts = 0;
     compaction = { count: countCompactions(ctx) };
     config = await loadTelegramConfig();
     stopPolling();
+    isPoller = false;
+    lockPath = null;
+    clearHeartbeat();
+    currentSessionId = sessionIdOf(ctx);
     if (isPollingConfigured(config)) {
-      startPolling();
-      ctx.ui.notify("telegram: polling started", "info");
+      const path = resolveLockPath();
+      if (await acquirePollLock(path, currentSessionId)) {
+        isPoller = true;
+        lockPath = path;
+        startHeartbeat();
+        startPolling();
+        ctx.ui.notify("telegram: polling started", "info");
+      } else {
+        ctx.ui.notify("telegram: polling already active in another session", "info");
+      }
     } else if (config.enabled) {
       ctx.ui.notify(
         "telegram: not configured — set botToken (and pair an ownerId via /telegram pair)",
@@ -224,8 +316,14 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", async () => {
     stopPolling();
+    await releasePollerLock();
+    pairing = null;
+    pairingAttempts = 0;
+    queue = [];
+    replyBuffer = "";
+    currentCtx = null;
   });
 
   pi.on("session_compact", (event) => {
@@ -269,8 +367,16 @@ export default function (pi: ExtensionAPI) {
       }
     }
     if (ctx.isIdle()) {
-      const next = takeNextPrompt(queue);
-      if (next !== null) pi.sendUserMessage(next);
+      // Peek first: only dequeue on success, so a throw keeps the prompt queued.
+      const next = peekNextPrompt(queue);
+      if (next !== null) {
+        try {
+          pi.sendUserMessage(next);
+          takeNextPrompt(queue);
+        } catch {
+          // Keep the prompt queued for the next agent_end.
+        }
+      }
     }
   });
 
@@ -287,8 +393,11 @@ export default function (pi: ExtensionAPI) {
           break;
         }
         case "pair": {
-          if (!config?.botToken) {
-            ctx.ui.notify("telegram: set botToken first (config file or PI_TELEGRAM_BOT_TOKEN)", "info");
+          if (!config || !isPollingConfigured(config)) {
+            ctx.ui.notify(
+              "telegram: polling is not configured — set botToken and enable polling first",
+              "info",
+            );
             return;
           }
           if (!canAcceptPairing(config.ownerId)) {
@@ -296,6 +405,7 @@ export default function (pi: ExtensionAPI) {
             return;
           }
           pairing = createPairingChallenge(Date.now());
+          pairingAttempts = 0;
           ctx.ui.notify(
             `telegram: pairing code ${pairing.code} (expires in 3 minutes). Send this exact code to the bot in Telegram.`,
             "info",
@@ -303,7 +413,22 @@ export default function (pi: ExtensionAPI) {
           break;
         }
         case "enable": {
-          if (!config) return;
+          if (!config) {
+            ctx.ui.notify("telegram: no config loaded — nothing to enable", "info");
+            return;
+          }
+          if (!isPoller) {
+            const sessionId = sessionIdOf(ctx);
+            const path = lockPath ?? resolveLockPath();
+            if (!(await acquirePollLock(path, sessionId))) {
+              ctx.ui.notify("telegram: polling already active in another session", "info");
+              return;
+            }
+            isPoller = true;
+            lockPath = path;
+            currentSessionId = sessionId;
+            startHeartbeat();
+          }
           config = { ...config, enabled: true };
           await persist();
           startPolling();
@@ -311,10 +436,14 @@ export default function (pi: ExtensionAPI) {
           break;
         }
         case "disable": {
-          if (!config) return;
+          if (!config) {
+            ctx.ui.notify("telegram: no config loaded — nothing to disable", "info");
+            return;
+          }
           config = { ...config, enabled: false };
           await persist();
           stopPolling();
+          await releasePollerLock();
           ctx.ui.notify("telegram: disabled", "info");
           break;
         }

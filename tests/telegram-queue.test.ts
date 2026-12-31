@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   appendReplyDelta,
-  drainPrompts,
   enqueuePrompt,
   flushReply,
-  queueSize,
+  peekNextPrompt,
   takeNextPrompt,
   type PromptQueue,
 } from "../extensions/telegram/src/lib/queue.ts";
@@ -14,18 +13,12 @@ describe("prompt queue", () => {
     const queue: PromptQueue = [];
     expect(enqueuePrompt(queue, "first")).toBe(1);
     expect(enqueuePrompt(queue, "second")).toBe(2);
-    expect(queueSize(queue)).toBe(2);
+    expect(peekNextPrompt(queue)).toBe("first");
+    expect(peekNextPrompt(queue)).toBe("first"); // peek does not remove
     expect(takeNextPrompt(queue)).toBe("first");
     expect(takeNextPrompt(queue)).toBe("second");
     expect(takeNextPrompt(queue)).toBeNull();
-  });
-
-  it("drains all queued prompts in order", () => {
-    const queue: PromptQueue = [];
-    enqueuePrompt(queue, "a");
-    enqueuePrompt(queue, "b");
-    expect(drainPrompts(queue)).toEqual(["a", "b"]);
-    expect(queueSize(queue)).toBe(0);
+    expect(peekNextPrompt(queue)).toBeNull();
   });
 
   it("accumulates and flushes reply deltas", () => {

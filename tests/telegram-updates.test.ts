@@ -11,10 +11,11 @@ describe("telegram update parsing", () => {
     expect(
       parseTelegramUpdate({
         update_id: 42,
-        message: { chat: { id: 7 }, from: { id: 99 }, text: "hello" },
+        message: { chat: { type: "private", id: 7 }, from: { id: 99 }, text: "hello" },
       }),
     ).toEqual({
       updateId: 42,
+      chatType: "private",
       chatId: 7,
       fromId: 99,
       kind: "text",
@@ -27,7 +28,7 @@ describe("telegram update parsing", () => {
     expect(
       parseTelegramUpdate({
         update_id: 1,
-        message: { chat: { id: 7 }, from: { id: 99 }, text: "/status extra" },
+        message: { chat: { type: "private", id: 7 }, from: { id: 99 }, text: "/status extra" },
       })?.command,
     ).toEqual({ name: "status", args: "extra" });
   });
@@ -36,7 +37,7 @@ describe("telegram update parsing", () => {
     expect(
       parseTelegramUpdate({
         update_id: 2,
-        message: { chat: { id: 7 }, from: { id: 99 }, photo: [{ file_id: "x" }] },
+        message: { chat: { type: "private", id: 7 }, from: { id: 99 }, photo: [{ file_id: "x" }] },
       })?.kind,
     ).toBe("photo");
   });
@@ -45,7 +46,7 @@ describe("telegram update parsing", () => {
     expect(
       parseTelegramUpdate({
         update_id: 3,
-        message: { chat: { id: 7 }, from: { id: 99 } },
+        message: { chat: { type: "private", id: 7 }, from: { id: 99 } },
       })?.kind,
     ).toBe("other");
   });
@@ -57,12 +58,47 @@ describe("telegram update parsing", () => {
     expect(parseTelegramUpdate({ update_id: 1, message: { chat: { id: 1 } } })).toBeNull();
   });
 
+  it("rejects non-private chats and non-positive ids", () => {
+    for (const type of ["group", "supergroup", "channel"]) {
+      expect(
+        parseTelegramUpdate({
+          update_id: 1,
+          message: { chat: { type, id: 7 }, from: { id: 99 }, text: "hi" },
+        }),
+      ).toBeNull();
+    }
+    expect(
+      parseTelegramUpdate({
+        update_id: 1,
+        message: { chat: { type: "private", id: 0 }, from: { id: 99 }, text: "hi" },
+      }),
+    ).toBeNull();
+    expect(
+      parseTelegramUpdate({
+        update_id: 1,
+        message: { chat: { type: "private", id: -7 }, from: { id: 99 }, text: "hi" },
+      }),
+    ).toBeNull();
+    expect(
+      parseTelegramUpdate({
+        update_id: 1,
+        message: { chat: { type: "private", id: 7 }, from: { id: 0 }, text: "hi" },
+      }),
+    ).toBeNull();
+    expect(
+      parseTelegramUpdate({
+        update_id: 1,
+        message: { chat: { type: "private", id: 7 }, from: { id: -99 }, text: "hi" },
+      }),
+    ).toBeNull();
+  });
+
   it("parses a batch, skipping bad entries", () => {
     expect(
       parseTelegramUpdates({
         ok: true,
         result: [
-          { update_id: 1, message: { chat: { id: 7 }, from: { id: 99 }, text: "hi" } },
+          { update_id: 1, message: { chat: { type: "private", id: 7 }, from: { id: 99 }, text: "hi" } },
           { bad: true },
         ],
       }).map((u) => u.updateId),

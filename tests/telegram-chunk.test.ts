@@ -34,6 +34,15 @@ describe("telegram chunking", () => {
     expect(chunkText("abc", 3)).toEqual(["abc"]);
   });
 
+  it("does not split a surrogate pair at the 4096 boundary", () => {
+    // Emoji occupies UTF-16 units 4095 and 4096 (0-based), straddling the cut.
+    const text = "a".repeat(4095) + "😀" + "b".repeat(10);
+    const chunks = chunkText(text);
+    expect(chunks[0]).toBe("a".repeat(4095)); // backs off one unit
+    expect(chunks[1]).toBe("😀" + "b".repeat(10));
+    expect(chunks.join("")).toBe(text);
+  });
+
   it("rejects a non-positive limit", () => {
     expect(() => chunkText("abc", 0)).toThrow(RangeError);
   });

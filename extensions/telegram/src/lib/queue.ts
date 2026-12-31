@@ -12,19 +12,14 @@ export function enqueuePrompt(queue: PromptQueue, text: string): number {
   return queue.length;
 }
 
+/** Peek at the oldest prompt without removing it, or null when empty. */
+export function peekNextPrompt(queue: PromptQueue): string | null {
+  return queue.length > 0 ? queue[0] : null;
+}
+
 /** Remove and return the oldest prompt, or null when empty. */
 export function takeNextPrompt(queue: PromptQueue): string | null {
   return queue.length > 0 ? queue.shift()! : null;
-}
-
-/** Clear the queue and return the prompts that were queued, oldest first. */
-export function drainPrompts(queue: PromptQueue): string[] {
-  const drained = queue.splice(0, queue.length);
-  return drained;
-}
-
-export function queueSize(queue: PromptQueue): number {
-  return queue.length;
 }
 
 /** Accumulate streamed assistant text for one run. */

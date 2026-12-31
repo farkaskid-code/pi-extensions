@@ -14,6 +14,8 @@ export type ParsedUpdateKind = "text" | "photo" | "other";
 
 export interface ParsedUpdate {
   updateId: number;
+  /** Chat type; only `"private"` chats are accepted. */
+  chatType: string;
   /** Chat the message came from. */
   chatId: number;
   /** Sender user id. */
@@ -31,6 +33,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
 /** Parse `/name args`, `/name@bot args`, and plain text (returns null). */
@@ -57,8 +63,10 @@ export function parseTelegramUpdate(raw: unknown): ParsedUpdate | null {
   if (!isRecord(message)) return null;
   const chat = message.chat;
   const from = message.from;
-  if (!isRecord(chat) || !isNumber(chat.id)) return null;
-  if (!isRecord(from) || !isNumber(from.id)) return null;
+  // Private chats only: one bot <-> one owner <-> one common chat.
+  // Groups, supergroups and channels are rejected, as are non-positive ids.
+  if (!isRecord(chat) || chat.type !== "private" || !isPositiveInt(chat.id)) return null;
+  if (!isRecord(from) || !isPositiveInt(from.id)) return null;
 
   const text = typeof message.text === "string" ? message.text : "";
   const kind: ParsedUpdateKind = Array.isArray(message.photo) && message.photo.length > 0
@@ -68,6 +76,7 @@ export function parseTelegramUpdate(raw: unknown): ParsedUpdate | null {
       : "other";
   return {
     updateId: raw.update_id,
+    chatType: chat.type as string,
     chatId: chat.id,
     fromId: from.id,
     kind,

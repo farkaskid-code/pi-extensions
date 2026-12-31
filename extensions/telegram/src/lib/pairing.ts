@@ -7,6 +7,9 @@
 import { randomInt } from "node:crypto";
 import { PAIRING_TTL_MS } from "./config.ts";
 
+/** Maximum invalid 6-digit attempts against one live challenge before it is cleared. */
+export const PAIRING_MAX_ATTEMPTS = 5;
+
 export interface PairingChallenge {
   /** 6-digit code. */
   code: string;

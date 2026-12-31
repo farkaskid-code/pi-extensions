@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CONFIG,
-  isFullyConfigured,
   isPollingConfigured,
   parseTelegramConfig,
 } from "../extensions/telegram/src/lib/config.ts";
@@ -21,16 +20,16 @@ describe("telegram config parsing", () => {
     expect(
       parseTelegramConfig({ botToken: "tok", ownerId: 123, enabled: false, lastUpdateId: 5 }),
     ).toEqual({ botToken: "tok", ownerId: 123, enabled: false, lastUpdateId: 5 });
-    expect(
-      parseTelegramConfig({ botToken: "", ownerId: -1, enabled: "yes", lastUpdateId: -1 }),
-    ).toEqual(DEFAULT_CONFIG);
+    // Non-boolean `enabled` present in the file fails closed (false), not the default.
+    expect(parseTelegramConfig({ enabled: "yes" }).enabled).toBe(false);
+    expect(parseTelegramConfig({ botToken: "", ownerId: -1, enabled: "yes", lastUpdateId: -1 })).toEqual({
+      ...DEFAULT_CONFIG,
+      enabled: false,
+    });
+    expect(parseTelegramConfig({ botToken: "tok" }).enabled).toBe(DEFAULT_CONFIG.enabled);
     expect(parseTelegramConfig({ ownerId: 1.5 }).ownerId).toBeNull();
   });
 
-  it("requires token and owner for full configuration", () => {
-    expect(isFullyConfigured({ ...DEFAULT_CONFIG, botToken: "tok" })).toBe(false);
-    expect(isFullyConfigured({ ...DEFAULT_CONFIG, botToken: "tok", ownerId: 1 })).toBe(true);
-  });
 
   it("polling needs enabled plus a token (owner may still be pairing)", () => {
     expect(isPollingConfigured({ ...DEFAULT_CONFIG, botToken: "tok" })).toBe(true);

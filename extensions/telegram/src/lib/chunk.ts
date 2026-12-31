@@ -17,6 +17,18 @@ export function chunkText(text: string, maxChars: number = MAX_MESSAGE_CHARS): s
     if (cut < 0) cut = window.lastIndexOf(" ");
     if (cut < 0) cut = maxChars;
     else cut += 1; // keep the separator with the previous chunk
+    // Never split a surrogate pair at the cut boundary: back off one
+    // UTF-16 unit when the cut falls between a high and a low surrogate.
+    if (
+      cut > 0 &&
+      cut < rest.length &&
+      rest.charCodeAt(cut - 1) >= 0xd800 &&
+      rest.charCodeAt(cut - 1) <= 0xdbff &&
+      rest.charCodeAt(cut) >= 0xdc00 &&
+      rest.charCodeAt(cut) <= 0xdfff
+    ) {
+      cut = cut > 1 ? cut - 1 : cut + 1; // cut === 1: keep the whole pair together
+    }
     chunks.push(rest.slice(0, cut));
     rest = rest.slice(cut);
   }

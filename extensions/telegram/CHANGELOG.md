@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.3
+
+- Single-poller lock (first-wins): one `${configPath}.lock` file with heartbeat;
+  a second session does not poll, and `persist()` only runs for the poller.
+- Private chats only: group/supergroup/channel updates and non-positive ids are rejected.
+- `lastUpdateId` is persisted after each handled update, not only after a batch.
+- The env token (`PI_TELEGRAM_BOT_TOKEN`) is never written to disk, and the config
+  temp file is written with mode `0600`. `sendTelegram` uses a 10s timeout and
+  checks `res.ok`.
+- Pairing is limited to 5 invalid 6-digit attempts per challenge, and `/telegram pair`
+  requires configured polling. The queued-prompt drain peeks before sending, so a
+  failed send keeps the prompt queued. `chunkText` no longer splits surrogate pairs.
+
 ## 0.1.2
 
 - `/status` now shows context usage (`ctx.getContextUsage()`: tokens / window, percent) and compaction history (count, last reason, tokens before, age; failures shown as failed/aborted).

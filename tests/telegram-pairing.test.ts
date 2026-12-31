@@ -4,6 +4,7 @@ import {
   createPairingChallenge,
   generatePairingCode,
   isPairingValid,
+  PAIRING_MAX_ATTEMPTS,
 } from "../extensions/telegram/src/lib/pairing.ts";
 import { PAIRING_TTL_MS } from "../extensions/telegram/src/lib/config.ts";
 
@@ -16,6 +17,10 @@ describe("pairing", () => {
   it("expires after 3 minutes", () => {
     const challenge = createPairingChallenge(1_000, () => 7);
     expect(challenge).toEqual({ code: "000007", expiresAt: 1_000 + PAIRING_TTL_MS });
+  });
+
+  it("limits invalid attempts per challenge", () => {
+    expect(PAIRING_MAX_ATTEMPTS).toBe(5);
   });
 
   it("allows pairing only while no owner is configured", () => {

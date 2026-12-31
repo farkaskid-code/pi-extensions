@@ -1,10 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   loadTelegramConfig,
   resolveConfigPath,
+  resolveLockPath,
   saveTelegramConfig,
 } from "../extensions/telegram/src/lib/config-io.ts";
 import { DEFAULT_CONFIG, type TelegramConfig } from "../extensions/telegram/src/lib/config.ts";
@@ -43,9 +44,20 @@ describe("telegram config-io resolve", () => {
     );
   });
 
-  it("defaults to the agent dir", () => {
-    process.env.PI_CODING_AGENT_DIR = "/tmp/agent-dir";
-    expect(resolveConfigPath({})).toBe(join("/tmp/agent-dir", "telegram.json"));
+  it("defaults to the agent dir from the passed env", () => {
+    expect(resolveConfigPath({ PI_CODING_AGENT_DIR: "/tmp/agent-dir" })).toBe(
+      join("/tmp/agent-dir", "telegram.json"),
+    );
+    expect(resolveConfigPath({})).toBe(join(homedir(), ".pi", "agent", "telegram.json"));
+  });
+
+  it("uses the passed env, not process.env, for the agent dir", () => {
+    expect(resolveConfigPath({ PI_CODING_AGENT_DIR: "/tmp/passed" })).toBe(
+      join("/tmp/passed", "telegram.json"),
+    );
+    expect(resolveLockPath({ PI_TELEGRAM_CONFIG: "/tmp/x/telegram.json" })).toBe(
+      "/tmp/x/telegram.json.lock",
+    );
   });
 });
 
@@ -60,6 +72,7 @@ describe("telegram config-io load/save", () => {
         lastUpdateId: 42,
       };
       await saveTelegramConfig(config, path);
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
       expect(await loadTelegramConfig(path)).toEqual(config);
     });
   });

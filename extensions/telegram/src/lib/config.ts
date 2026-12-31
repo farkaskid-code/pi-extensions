@@ -8,8 +8,6 @@
 
 /** Telegram Bot API message length limit. */
 export const MAX_MESSAGE_CHARS = 4096;
-/** Bot API file-download cap (20 MB). v1 does not download files. */
-export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 /** Pairing codes expire this long after generation. */
 export const PAIRING_TTL_MS = 3 * 60 * 1000;
 
@@ -57,14 +55,10 @@ export function parseTelegramConfig(raw: unknown): TelegramConfig {
   return {
     botToken: isNonEmptyString(raw.botToken) ? raw.botToken.trim() : "",
     ownerId: isPositiveInt(raw.ownerId) ? raw.ownerId : null,
-    enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_CONFIG.enabled,
+    // Fail closed: a present-but-non-boolean `enabled` is false, not the default.
+    enabled: "enabled" in raw ? (typeof raw.enabled === "boolean" ? raw.enabled : false) : DEFAULT_CONFIG.enabled,
     lastUpdateId: isNonNegativeInt(raw.lastUpdateId) ? raw.lastUpdateId : 0,
   };
-}
-
-/** True when the token and owner are both configured. */
-export function isFullyConfigured(config: TelegramConfig): boolean {
-  return config.botToken.length > 0 && config.ownerId !== null;
 }
 
 /** True when polling may run: enabled and a token present (owner may be pending pairing). */
