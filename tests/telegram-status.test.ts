@@ -12,6 +12,15 @@ describe("telegram status formatting", () => {
     );
   });
 
+  it("rounds the percentage to a whole number", () => {
+    expect(formatContextLine({ tokens: 12400, contextWindow: 200000, percent: 6.234 })).toBe(
+      "context: 12,400 / 200,000 (6%)",
+    );
+    expect(formatContextLine({ tokens: 12400, contextWindow: 200000, percent: 6.5 })).toBe(
+      "context: 12,400 / 200,000 (7%)",
+    );
+  });
+
   it("handles unknown tokens and missing usage", () => {
     expect(formatContextLine({ tokens: null, contextWindow: 200000, percent: null })).toBe(
       "context: unknown / 200,000",

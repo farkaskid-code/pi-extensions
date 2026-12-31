@@ -44,7 +44,7 @@ function formatNumber(value: number): string {
 export function formatContextLine(usage: ContextUsage | undefined): string {
   if (!usage) return "context: unknown";
   if (usage.tokens === null) return `context: unknown / ${formatNumber(usage.contextWindow)}`;
-  const pct = usage.percent === null ? "" : ` (${usage.percent}%)`;
+  const pct = usage.percent === null ? "" : ` (${Math.round(usage.percent)}%)`;
   return `context: ${formatNumber(usage.tokens)} / ${formatNumber(usage.contextWindow)}${pct}`;
 }
 
