@@ -31,10 +31,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
 function isPositiveInt(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
@@ -58,7 +54,7 @@ export function isFromOwner(fromId: number, ownerId: number | null): boolean {
  * updates without a `message` (edited messages, channel posts, etc.).
  */
 export function parseTelegramUpdate(raw: unknown): ParsedUpdate | null {
-  if (!isRecord(raw) || !isNumber(raw.update_id)) return null;
+  if (!isRecord(raw) || !isPositiveInt(raw.update_id)) return null;
   const message = raw.message;
   if (!isRecord(message)) return null;
   const chat = message.chat;

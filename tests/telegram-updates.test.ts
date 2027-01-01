@@ -93,6 +93,17 @@ describe("telegram update parsing", () => {
     ).toBeNull();
   });
 
+  it("rejects non-positive or fractional update_ids", () => {
+    for (const update_id of [0, -1, 1.5]) {
+      expect(
+        parseTelegramUpdate({
+          update_id,
+          message: { chat: { type: "private", id: 7 }, from: { id: 99 }, text: "hi" },
+        }),
+      ).toBeNull();
+    }
+  });
+
   it("parses a batch, skipping bad entries", () => {
     expect(
       parseTelegramUpdates({

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,6 +74,16 @@ describe("telegram config-io load/save", () => {
       await saveTelegramConfig(config, path);
       expect((await stat(path)).mode & 0o777).toBe(0o600);
       expect(await loadTelegramConfig(path)).toEqual(config);
+    });
+  });
+
+  it("rewrites a leftover 0644 temp file with mode 0600", async () => {
+    await withTempDir(async (dir) => {
+      const path = join(dir, "telegram.json");
+      await writeFile(`${path}.tmp`, "leftover", { encoding: "utf8", mode: 0o644 });
+      await chmod(`${path}.tmp`, 0o644);
+      await saveTelegramConfig({ ...DEFAULT_CONFIG, botToken: "tok" }, path);
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
     });
   });
 

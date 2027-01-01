@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.4
+
+- Review fixes: stale-lock takeover now uses exclusive creation so only one
+  contender wins, `isProcessAlive` treats `EPERM` as alive, lock acquisition
+  creates a missing parent directory, and `update_id` must be a positive integer.
+  Config/lock temp files use unique names and a leftover `0644` config temp is
+  removed before writing `0600`.
+
 ## 0.1.3
 
 - Single-poller lock (first-wins): one `${configPath}.lock` file with heartbeat;

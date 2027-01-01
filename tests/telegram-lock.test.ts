@@ -121,6 +121,13 @@ describe("poll lock file operations", () => {
     });
   });
 
+  it("acquires in a not-yet-created directory", async () => {
+    await withTempDir(async (d) => {
+      const lockPath = join(d, "nested", "telegram.json.lock");
+      expect(await acquirePollLock(lockPath, "sess-1")).toBe(true);
+    });
+  });
+
   it("resolves the lock path as a sibling of the config path", () => {
     expect(resolveLockPath({ PI_TELEGRAM_CONFIG: "/tmp/x/telegram.json" })).toBe(
       "/tmp/x/telegram.json.lock",

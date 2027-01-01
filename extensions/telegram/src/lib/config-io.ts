@@ -7,6 +7,7 @@
  * `resolveLockPath`) — a sibling file next to the resolved config path.
  */
 
+import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -68,6 +69,9 @@ export async function saveTelegramConfig(
   const filePath = path ?? resolveConfigPath(env);
   await mkdir(dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp`;
+  // Remove any leftover temp file first: writeFile only applies `mode`
+  // when creating the file, so a stale 0644 temp would keep its mode.
+  await unlink(tmp).catch(() => {});
   await writeFile(tmp, JSON.stringify(config, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
   await rename(tmp, filePath);
 }
@@ -83,7 +87,9 @@ function lockJson(lock: PollLock): string {
 
 async function writeLockAtomic(lockPath: string, lock: PollLock): Promise<void> {
   await mkdir(dirname(lockPath), { recursive: true });
-  const tmp = `${lockPath}.tmp`;
+  // Unique temp name: concurrent refreshes must not clobber each other's
+  // temp file before rename.
+  const tmp = `${lockPath}.tmp.${process.pid}.${randomUUID()}`;
   await writeFile(tmp, lockJson(lock), { encoding: "utf8", mode: 0o600 });
   await rename(tmp, lockPath);
 }
@@ -106,7 +112,7 @@ async function readLock(lockPath: string): Promise<PollLock | null> {
   }
 }
 
-function isOurLock(lock: PollLock, _sessionId: string): boolean {
+function isOurLock(lock: PollLock): boolean {
   // PID alone identifies our lock: a session switch within one process
   // (new/resume/reload) must be able to refresh it even with a new
   // sessionId. (Release still checks sessionId, so a shutdown that
@@ -120,17 +126,48 @@ function isOurLock(lock: PollLock, _sessionId: string): boolean {
  * or our own existing lock refreshed. Returns false when a live,
  * non-stale holder owns it.
  */
+async function createFreshLock(lockPath: string, fresh: PollLock): Promise<boolean> {
+  const handle = await open(lockPath, "wx");
+  try {
+    await handle.writeFile(lockJson(fresh), "utf8");
+  } finally {
+    await handle.close();
+  }
+  return true;
+}
+
+/**
+ * Take over a stale/missing lock via exclusive creation: remove the stale
+ * file, then create a fresh one with `wx` so only one concurrent
+ * contender wins. Re-check staleness just before unlinking so a freshly
+ * taken-over lock is not deleted by a stale contender.
+ */
+async function takeOverLock(lockPath: string, fresh: PollLock): Promise<boolean> {
+  const existing = await readLock(lockPath);
+  if (existing !== null && !isStale(existing, Date.now(), isProcessAlive(existing.pid))) {
+    return false;
+  }
+  await unlink(lockPath).catch(() => {});
+  try {
+    await createFreshLock(lockPath, fresh);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      // Another contender won the exclusive creation; only claim it if it is ours.
+      const winner = await readLock(lockPath);
+      return winner !== null && isOurLock(winner);
+    }
+    return false;
+  }
+}
+
 export async function acquirePollLock(path?: string, sessionId = ""): Promise<boolean> {
   const lockPath = path ?? resolveLockPath();
   const now = Date.now();
   const fresh: PollLock = { pid: process.pid, sessionId, startedAt: now, heartbeatAt: now };
   try {
-    const handle = await open(lockPath, "wx");
-    try {
-      await handle.writeFile(lockJson(fresh), "utf8");
-    } finally {
-      await handle.close();
-    }
+    await mkdir(dirname(lockPath), { recursive: true });
+    await createFreshLock(lockPath, fresh);
     debugLog(`acquired fresh lock ${lockPath} (pid ${process.pid})`);
     return true;
   } catch (error) {
@@ -141,7 +178,7 @@ export async function acquirePollLock(path?: string, sessionId = ""): Promise<bo
   }
   // A lock already exists: take over only if stale, refresh only if ours.
   const existing = await readLock(lockPath);
-  if (existing && isOurLock(existing, sessionId)) {
+  if (existing && isOurLock(existing)) {
     try {
       await writeLockAtomic(lockPath, { ...existing, heartbeatAt: Date.now() });
       debugLog(`refreshed own lock ${lockPath} (pid ${process.pid})`);
@@ -151,17 +188,18 @@ export async function acquirePollLock(path?: string, sessionId = ""): Promise<bo
     }
   }
   if (existing === null || isStale(existing, Date.now(), isProcessAlive(existing.pid))) {
-    try {
-      await writeLockAtomic(lockPath, { ...fresh, startedAt: Date.now(), heartbeatAt: Date.now() });
+    const now2 = Date.now();
+    const fresh2: PollLock = { ...fresh, startedAt: now2, heartbeatAt: now2 };
+    if (await takeOverLock(lockPath, fresh2)) {
       debugLog(
         existing === null
           ? `took over missing/corrupt lock ${lockPath} (pid ${process.pid})`
           : `took over stale lock ${lockPath} (holder pid ${existing.pid}, alive ${isProcessAlive(existing.pid)}, heartbeat age ${Date.now() - existing.heartbeatAt}ms)`,
       );
       return true;
-    } catch {
-      return false;
     }
+    debugLog(`takeover lost: another contender won the stale lock ${lockPath}`);
+    return false;
   }
   debugLog(
     `refused: held by pid ${existing!.pid} (session ${existing!.sessionId}, heartbeat age ${Date.now() - existing!.heartbeatAt}ms)`,
@@ -173,7 +211,7 @@ export async function acquirePollLock(path?: string, sessionId = ""): Promise<bo
 export async function refreshPollLock(path?: string, sessionId = ""): Promise<boolean> {
   const lockPath = path ?? resolveLockPath();
   const existing = await readLock(lockPath);
-  if (!existing || !isOurLock(existing, sessionId)) {
+  if (!existing || !isOurLock(existing)) {
     debugLog(`heartbeat refresh failed: ${existing ? `held by pid ${existing.pid}` : "no lock file"}`);
     return false;
   }
@@ -187,7 +225,8 @@ export async function refreshPollLock(path?: string, sessionId = ""): Promise<bo
 
 /**
  * Release the lock only when it matches our pid and sessionId.
- * Also cleans up a leftover `${lockPath}.tmp` when releasing.
+ * (Unique write temps are left behind harmlessly; deleting a shared
+ * temp name here could clobber a concurrent writer's temp file.)
  */
 export async function releasePollLock(path?: string, pid = process.pid, sessionId = ""): Promise<boolean> {
   const lockPath = path ?? resolveLockPath();
@@ -197,11 +236,6 @@ export async function releasePollLock(path?: string, pid = process.pid, sessionI
     await unlink(lockPath);
   } catch {
     return false;
-  }
-  try {
-    await unlink(`${lockPath}.tmp`);
-  } catch {
-    // A leftover temp file is harmless; release already happened.
   }
   return true;
 }
