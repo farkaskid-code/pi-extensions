@@ -2,6 +2,7 @@
   "name": "pi-guard",
   "version": "0.4.0",
   "private": true,
+  "license": "MIT",
   "description": "Lightweight bash mistake guard and stuck-loop detection.",
   "keywords": ["pi-package"],
   "pi": {

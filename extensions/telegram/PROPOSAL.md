@@ -1,6 +1,6 @@
 # Proposal: `pi-telegram` (own Telegram bridge)
 
-Status: draft — implementation starts on branch `feat/telegram-bridge`.
+Status: implemented — superseded by `README.md` and `CHANGELOG.md` 0.1.4. This document is retained as historical proposal context only.
 
 ## Goal
 
@@ -65,7 +65,7 @@ Local commands: `/telegram status`, `/telegram pair`, `/telegram disable`,
 
 ## Phases
 
-1. **MVP (this branch):** config + pairing, long polling, owner-only text
+1. **MVP (implemented in v1):** config + pairing, long polling, owner-only text
    prompts, queueing, reply flushing on `agent_end`, `/ping` `/status` `/stop`.
 2. **Media:** photo/document download → image prompt; reply-with-file tool.
 3. **UX:** live draft editing, Stop button, model/thinking controls,

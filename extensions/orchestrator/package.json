@@ -2,6 +2,7 @@
   "name": "pi-orchestrator",
   "version": "0.24.0",
   "private": true,
+  "license": "MIT",
   "description": "Work orchestrator mode: user-facing orchestrator delegates work to headless Pi workers with question bubbling.",
   "keywords": [
     "pi-package"

@@ -4,9 +4,9 @@ Guidance for coding agents working in this repo.
 
 ## What this is
 
-Six Pi extensions, each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
+Seven Pi extension packages (eight entrypoints, since `lsp-diag` provides both `lsp-diag.ts` and `lsp-nav.ts`), each a self-contained package under `extensions/<name>/`. Pi loads `.ts` directly via jiti — no compile step. `tsconfig.json` exists only for `tsc --noEmit` type-checking.
 
-The root `package.json` also carries a `pi.extensions` manifest pointing at seven one-line re-export shims directly under `extensions/` (`awareness.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
+The root `package.json` also carries a `pi.extensions` manifest pointing at eight one-line re-export shims directly under `extensions/` (`awareness.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `telegram.ts`, `ui-changes.ts`), so installing this repo once gives clean `pi config` grouping. Each `extensions/<name>/package.json` stays intact for standalone installs. Don't move host packages into `dependencies` — devDependencies (and subpackage peerDependencies) stay as-is.
 
 ## Rules
 
@@ -19,7 +19,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 ## Extension-specific notes
 
 ### ui-changes
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic), `src/components/` (TUI), `src/patches/` (prototype patches), `src/ui-state.ts`. Sibling imports use explicit `.ts` extensions.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `calibration-bridge.ts`, `chips.ts`, `debug.ts`, `metrics.ts`, `text.ts`, `tool-format.ts`, `tool-preview.ts`, `tool-render.ts`), `src/components/` (`compact-row.ts`, `ui-editor.ts`), `src/patches/` (`owner.ts`, `theme-bg.ts`, `thinking-label.ts`), `src/ui-state.ts`. Sibling imports use explicit `.ts` extensions.
 - TUI-heavy: replaces editor/footer, renders tool rows, patches `Theme.prototype` for background overrides and a component prototype for thinking labels.
 - Monkey patches must stay **idempotent** — `/reload` re-runs the factory in the same process. Existing `__owner` guards are load-bearing.
 - Debug logging: `PI_UI_CHANGES_DEBUG=/path/to/file` (or `1` for temp dir) records swallowed render errors.
@@ -34,12 +34,13 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 
 ### lsp-diag
 - Spawns stdio LSP processes; lifecycle is lazy with eviction/backoff/idle-close.
+- Module layout: `src/index.ts` (diagnostics), `src/nav.ts` (navigation), `src/client.ts` (stdio client), `src/pool.ts` (shared process pool), `src/components/diag-block.ts`, `src/lib/` (`async.ts`, `buffer-queue.ts`, `config.ts`, `config-io.ts`, `failures.ts`, `format.ts`, `frame.ts`, `limits.ts`, `lsp-types.ts`, `nav.ts`, `resolve.ts`). Sibling imports use explicit `.ts` extensions.
 - Two independently toggleable extensions share one process pool via `src/pool.ts` (anchored on `globalThis` with `Symbol.for("pi-lsp-diag.pool.v1")`): `src/index.ts` (diagnostics, zero LLM tools) and `src/nav.ts` (one `lsp` tool: outline/definition/references/hover). The pool shuts its processes down only when the last holder releases it.
 - Pure nav logic (symbol lookup, outline/location/hover formatting) lives in `src/lib/nav.ts` and is unit-tested; changes to framing or process lifecycle are the risky area — test against a real language server, not mocks.
 
 ### orchestrator
 - Supersedes the removed `delegate` extension: use orchestrator's `delegate` tool instead of the former standalone worker delegation.
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `worker.ts`, `manager.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `limits.ts`, `prompt.ts`, `events.ts`, `ipc.ts`, `worker.ts`, `manager.ts`, `profiles.ts`, `types.ts`). Sibling imports use explicit `.ts` extensions.
 - Top-level mode is toggled with `/orchestrator on|off|status` or `--orchestrator`; it adds orchestration tools alongside the normal work tools (no `tool_call` guard), so delegation is one capability among others. In parallel mode `collect` polls by default (bounded wait only when `timeoutMs` is given); serial mode keeps blocking `delegate`/`reply`/`collect` yield semantics. There is no session-wide total-worker limit; only `maxConcurrency` bounds simultaneous workers.
 - Workers are flat, headless `pi --mode json --no-session --offline --no-extensions -e <orchestrator path>` processes. Worker role/IPC config is passed via `PI_ORCHESTRATOR_*` env vars; workers cannot delegate further.
 - Question bubbling uses a per-worker authenticated localhost TCP JSONL channel (`ask` in worker, `collect`/`reply` in parent). Only the top-level agent has `ask_user`.
@@ -53,7 +54,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 - Worker processes disable Pi's `docs` system-prompt section via `before_agent_start` and load only the orchestrator extension.
 
 ### prompt-calibration
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `docs.ts`, `profiles.ts`). Sibling imports use explicit `.ts` extensions.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `bridge.ts`, `config.ts`, `config-io.ts`, `docs.ts`, `menu.ts`, `profiles.ts`), `src/components/calibration-selector.ts`. Sibling imports use explicit `.ts` extensions.
 - Model-specific calibration profiles (`guidelines` + optional `thinkingLevel`) live in `~/.pi/agent/calibration-profiles.json` (override with `profilesFile` / `PI_PROMPT_CALIBRATION_PROFILES_FILE`). No active profile = stock Pi (no guidelines section, no thinking-level change).
 - Session selections are session-only; per-model `default` persists. `/calibrate` handles list/use/next/prev/off/default/reload/schema; profiles auto-reload on file mtime/size change.
 - Thinking levels are applied via `pi.getThinkingLevel()` / `pi.setThinkingLevel()`; capture the pre-profile level as baseline and restore it on `/calibrate off` or when switching to a profile without a thinking level. `model_select` fires after Pi applies the new model's own thinking level, so treat that as the new baseline.
@@ -62,7 +63,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 - Profiles are the source of truth for guidelines; remove `~/.pi/agent/AGENTS.md` to avoid duplication.
 
 ### telegram
-- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `updates.ts`, `chunk.ts`, `pairing.ts`, `queue.ts`). Sibling imports use explicit `.ts` extensions.
+- Module layout: `src/index.ts` (wiring only), `src/lib/` (pure logic: `config.ts`, `config-io.ts`, `updates.ts`, `chunk.ts`, `pairing.ts`, `queue.ts`, `lock.ts`, `status.ts`). Sibling imports use explicit `.ts` extensions.
 - In-process only: long polling starts on `session_start`, stops on `session_shutdown`, and resumes from persisted `lastUpdateId`. Zero LLM tools.
 - Owner-only and fail-closed: without a bot token polling does not run; without an owner only a live pairing code is accepted. The token is never printed or sent into Telegram chats.
 - v1 is text only (photos stubbed as "not supported yet"); downloads capped at 20 MB when media lands. Polling/wiring is manual-smoke only: `pi -e ./extensions/telegram` with a real bot.
@@ -74,7 +75,7 @@ The root `package.json` also carries a `pi.extensions` manifest pointing at seve
 
 ## Testing
 
-- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all six extensions: ui-changes (metrics, tool-format, tool-preview, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue), orchestrator (config, prompt, events, IPC, manager state machine, fake-worker end-to-end), prompt-calibration (config, docs toggle, profiles, profiles file I/O), and awareness (status line, line-numbered reads).
+- Automated: `npm run check` (types) and `npm run test` (vitest). Unit tests live in the top-level `tests/` directory and cover the pure logic of all seven packages: ui-changes (metrics, tool-format, tool-preview, tool-render, text, chips), guard (rules/shell screening, loop detection), lsp-diag (config, resolve, nav, frame, failures, async, buffer-queue, format, diag-block), orchestrator (config, prompt, events, IPC, manager state machine, fake-worker end-to-end, worker defaults/lifecycle), prompt-calibration (config, docs toggle, profiles, profiles file I/O), awareness (status line, line-numbered reads), and telegram (chunk, config, config-io, lock, pairing, queue, status, updates).
 - When refactoring, prefer extracting pure functions (formatters, parsers) into importable modules so vitest can cover them without Pi or TUI.
 - Everything TUI-facing is manual-verify only; say so in the commit message rather than claiming automated coverage.
 
