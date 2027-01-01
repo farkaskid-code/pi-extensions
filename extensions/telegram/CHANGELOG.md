@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.5
+
+- Manual activation: `session_start` no longer acquires the poll lock or
+  starts polling. `/telegram activate` (alias: `enable`) explicitly makes
+  the current session the active Telegram session, stealing a live
+  holder's lock via `acquirePollLockForce`; `/telegram deactivate` (alias:
+  `disable`) stops polling and releases the lock. The previous holder
+  stops on its next heartbeat.
+
 ## 0.1.4
 
 - Review fixes: stale-lock takeover now uses exclusive creation so only one

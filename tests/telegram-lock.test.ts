@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   acquirePollLock,
+  acquirePollLockForce,
   refreshPollLock,
   releasePollLock,
   resolveLockPath,
@@ -117,6 +118,37 @@ describe("poll lock file operations", () => {
       const lockPath = join(d, "telegram.json.lock");
       expect(await acquirePollLock(lockPath, "sess-1")).toBe(true);
       expect(await acquirePollLock(lockPath, "sess-2")).toBe(true);
+      expect(await refreshPollLock(lockPath, "sess-2")).toBe(true);
+    });
+  });
+
+  it("force-acquires a fresh foreign lock (manual activation steals it)", async () => {
+    await withTempDir(async (d) => {
+      const lockPath = join(d, "telegram.json.lock");
+      const holder = spawn("sleep", ["60"]);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await writeFile(
+          lockPath,
+          JSON.stringify(
+            { pid: holder.pid, sessionId: "holder", startedAt: Date.now(), heartbeatAt: Date.now() },
+            null,
+            2,
+          ) + "\n",
+        );
+        expect(await acquirePollLockForce(lockPath, "second")).toBe(true);
+        expect(await refreshPollLock(lockPath, "second")).toBe(true);
+      } finally {
+        holder.kill();
+      }
+    });
+  });
+
+  it("force-acquires with no lock and refreshes its own lock across a session switch", async () => {
+    await withTempDir(async (d) => {
+      const lockPath = join(d, "telegram.json.lock");
+      expect(await acquirePollLockForce(lockPath, "sess-1")).toBe(true);
+      expect(await acquirePollLockForce(lockPath, "sess-2")).toBe(true);
       expect(await refreshPollLock(lockPath, "sess-2")).toBe(true);
     });
   });

@@ -1,7 +1,8 @@
 /**
  * pi-telegram — drive the live Pi session from Telegram (long polling, owner-only).
  *
- * In-process only: polling starts on `session_start` and stops on
+ * In-process only: polling starts only on explicit `/telegram activate`
+ * (manual activation) and stops on `/telegram deactivate` or
  * `session_shutdown`. Incoming owner text becomes prompts via
  * `pi.sendUserMessage` (queued while busy, drained on `agent_end`);
  * assistant `text_delta`s accumulate and are flushed, chunked at 4096
@@ -18,9 +19,8 @@ import { chunkText } from "./lib/chunk.ts";
 import { isFromOwner, parseTelegramUpdates, type ParsedUpdate } from "./lib/updates.ts";
 import { isPollingConfigured, MAX_MESSAGE_CHARS, type TelegramConfig } from "./lib/config.ts";
 import {
-  acquirePollLock,
+  acquirePollLockForce,
   loadTelegramConfig,
-  readPollLock,
   refreshPollLock,
   releasePollLock,
   resolveLockPath,
@@ -119,6 +119,7 @@ export default function (pi: ExtensionAPI) {
         // exactly one process polls at a time.
         if (!ok) {
           isPoller = false;
+          currentCtx?.ui.notify("telegram: polling taken over by another session", "info");
           stopPolling();
         }
       });
@@ -305,23 +306,11 @@ export default function (pi: ExtensionAPI) {
     lockPath = null;
     clearHeartbeat();
     currentSessionId = sessionIdOf(ctx);
-    if (isPollingConfigured(config)) {
-      const path = resolveLockPath();
-      if (await acquirePollLock(path, currentSessionId)) {
-        isPoller = true;
-        lockPath = path;
-        startHeartbeat();
-        startPolling();
-        ctx.ui.notify("telegram: polling started", "info");
-      } else {
-        const holder = await readPollLock(path);
-        ctx.ui.notify(
-          holder
-            ? `telegram: polling already active in another session (pid ${holder.pid})`
-            : "telegram: polling already active in another session",
-          "info",
-        );
-      }
+    if (config.botToken) {
+      ctx.ui.notify(
+        "telegram: configured — run /telegram activate to make this session the active Telegram session",
+        "info",
+      );
     } else if (config.enabled) {
       ctx.ui.notify(
         "telegram: not configured — set botToken (and pair an ownerId via /telegram pair)",
@@ -395,7 +384,7 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("telegram", {
-    description: "Telegram bridge: status | pair | enable | disable",
+    description: "Telegram bridge: status | pair | activate | deactivate (enable/disable are aliases)",
     handler: async (args, ctx) => {
       const [verb] = args.trim().split(/\s+/);
       switch (verb) {
@@ -426,43 +415,47 @@ export default function (pi: ExtensionAPI) {
           );
           break;
         }
+        case "activate":
         case "enable": {
           if (!config) {
-            ctx.ui.notify("telegram: no config loaded — nothing to enable", "info");
+            ctx.ui.notify("telegram: no config loaded — nothing to activate", "info");
             return;
           }
-          if (!isPoller) {
-            const sessionId = sessionIdOf(ctx);
-            const path = lockPath ?? resolveLockPath();
-            if (!(await acquirePollLock(path, sessionId))) {
-              ctx.ui.notify("telegram: polling already active in another session", "info");
-              return;
-            }
-            isPoller = true;
-            lockPath = path;
-            currentSessionId = sessionId;
-            startHeartbeat();
+          if (!config.botToken) {
+            ctx.ui.notify("telegram: polling is not configured — set botToken first", "info");
+            return;
           }
+          const sessionId = sessionIdOf(ctx);
+          const path = lockPath ?? resolveLockPath();
+          if (!(await acquirePollLockForce(path, sessionId))) {
+            ctx.ui.notify("telegram: activation failed — another session just activated", "info");
+            return;
+          }
+          isPoller = true;
+          lockPath = path;
+          currentSessionId = sessionId;
+          startHeartbeat();
           config = { ...config, enabled: true };
           await persist();
           startPolling();
-          ctx.ui.notify("telegram: enabled", "info");
+          ctx.ui.notify("telegram: activated — this session is now the active Telegram session", "info");
           break;
         }
+        case "deactivate":
         case "disable": {
           if (!config) {
-            ctx.ui.notify("telegram: no config loaded — nothing to disable", "info");
+            ctx.ui.notify("telegram: no config loaded — nothing to deactivate", "info");
             return;
           }
           config = { ...config, enabled: false };
           await persist();
           stopPolling();
           await releasePollerLock();
-          ctx.ui.notify("telegram: disabled", "info");
+          ctx.ui.notify("telegram: deactivated", "info");
           break;
         }
         default:
-          ctx.ui.notify("telegram: usage: status | pair | enable | disable", "info");
+          ctx.ui.notify("telegram: usage: status | pair | activate | deactivate", "info");
       }
     },
   });

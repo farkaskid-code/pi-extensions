@@ -207,6 +207,88 @@ export async function acquirePollLock(path?: string, sessionId = ""): Promise<bo
   return false;
 }
 
+/**
+ * Steal a foreign lock via atomic rename: renaming the existing lock to a
+ * unique backup lets only one contender claim it (the others get ENOENT),
+ * then exclusive creation picks the winner. Returns true only when this
+ * process now holds the lock.
+ */
+async function stealLock(lockPath: string, fresh: PollLock): Promise<boolean> {
+  const backup = `${lockPath}.stolen.${process.pid}.${randomUUID()}`;
+  try {
+    await rename(lockPath, backup);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      // The lock vanished (released or stolen by a winner): retry exclusive creation.
+      try {
+        await createFreshLock(lockPath, fresh);
+        return true;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+          const winner = await readLock(lockPath);
+          return winner !== null && isOurLock(winner);
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+  try {
+    await createFreshLock(lockPath, fresh);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      const winner = await readLock(lockPath);
+      return winner !== null && isOurLock(winner);
+    }
+    return false;
+  } finally {
+    await unlink(backup).catch(() => {});
+  }
+}
+
+/**
+ * Acquire the single-poller lock explicitly (manual activation): steal a
+ * live foreign holder's lock, refresh our own lock, or create a fresh one.
+ * Returns true only when this process now holds the lock.
+ */
+export async function acquirePollLockForce(path?: string, sessionId = ""): Promise<boolean> {
+  const lockPath = path ?? resolveLockPath();
+  const now = Date.now();
+  const fresh: PollLock = { pid: process.pid, sessionId, startedAt: now, heartbeatAt: now };
+  try {
+    await mkdir(dirname(lockPath), { recursive: true });
+    await createFreshLock(lockPath, fresh);
+    debugLog(`acquired fresh lock ${lockPath} (pid ${process.pid})`);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      debugLog(`force acquire failed (non-EEXIST: ${(error as NodeJS.ErrnoException).code ?? error})`);
+      return false;
+    }
+  }
+  const existing = await readLock(lockPath);
+  if (existing && isOurLock(existing)) {
+    try {
+      await writeLockAtomic(lockPath, { ...existing, heartbeatAt: Date.now() });
+      debugLog(`refreshed own lock ${lockPath} (pid ${process.pid})`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (await stealLock(lockPath, fresh)) {
+    debugLog(
+      existing
+        ? `stole lock ${lockPath} from pid ${existing.pid} (session ${existing.sessionId})`
+        : `took over missing/corrupt lock ${lockPath} (pid ${process.pid})`,
+    );
+    return true;
+  }
+  debugLog(`steal lost: another contender won ${lockPath}`);
+  return false;
+}
+
 /** Refresh the heartbeat of our own lock; returns false when the lock is not ours. */
 export async function refreshPollLock(path?: string, sessionId = ""): Promise<boolean> {
   const lockPath = path ?? resolveLockPath();
