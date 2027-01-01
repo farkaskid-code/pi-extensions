@@ -301,6 +301,9 @@ export default function (pi: ExtensionAPI) {
     pairingAttempts = 0;
     compaction = { count: countCompactions(ctx) };
     config = await loadTelegramConfig();
+    // Release any lock held by the previous session in this process before
+    // resetting state, so a new session starts inactive (manual activation).
+    await releasePollerLock();
     stopPolling();
     isPoller = false;
     lockPath = null;
@@ -396,9 +399,9 @@ export default function (pi: ExtensionAPI) {
           break;
         }
         case "pair": {
-          if (!config || !isPollingConfigured(config)) {
+          if (!config || !config.botToken || !isPoller) {
             ctx.ui.notify(
-              "telegram: polling is not configured — set botToken and enable polling first",
+              "telegram: not active — run /telegram activate first (set botToken if unconfigured)",
               "info",
             );
             return;
@@ -445,6 +448,10 @@ export default function (pi: ExtensionAPI) {
         case "disable": {
           if (!config) {
             ctx.ui.notify("telegram: no config loaded — nothing to deactivate", "info");
+            return;
+          }
+          if (!isPoller) {
+            ctx.ui.notify("telegram: not active — nothing to deactivate", "info");
             return;
           }
           config = { ...config, enabled: false };
