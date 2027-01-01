@@ -1,7 +1,8 @@
 {
   "name": "pi-ui-changes",
-  "version": "0.14.0", 
+  "version": "0.14.0",
   "private": true,
+  "license": "MIT",
   "description": "Compact OpenCode-style panel: activity divider, prompt, status row, and compact tool rows for the Pi TUI.",
   "keywords": ["pi-package"],
   "pi": {

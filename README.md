@@ -12,6 +12,7 @@ Personal [Pi](https://pi.dev) coding-agent extensions, developed here and instal
 | `extensions/orchestrator` | Work orchestrator mode: user-facing orchestrator delegates to headless subagents with question bubbling and optional serial mode |
 | `extensions/prompt-calibration` | Prompt calibration: model-specific guidelines + thinking-level profiles and a toggle for the built-in Pi docs section (off by default) |
 | `extensions/awareness` | Model awareness: per-turn status footer (turn, context, tokens, elapsed) and line-numbered `read` output |
+| `extensions/telegram` | Owner-only Telegram bridge: long polling of private chats, text prompts, replies flushed on `agent_end`, and `/status`; config via `~/.pi/agent/telegram.json` or `PI_TELEGRAM_*` env overrides |
 
 ## Layout
 
@@ -31,6 +32,8 @@ pi-extensions/
         └── ui-state.ts   # shared state types
 ```
 
+The tree above is representative, not universal: not every package has `components/`, `patches/`, or `ui-state.ts` (only `ui-changes` does). Every package does have `package.json`, `CHANGELOG.md`, and `src/index.ts` plus pure logic in `src/lib/`.
+
 ## Development loop
 
 Pi loads extensions from source via jiti — **there is no build step and no copy step**. Edit source, then `/reload` in a running Pi session.
@@ -44,21 +47,22 @@ pi -e ./extensions/ui-changes    # try one extension without installing
 
 ## Installation
 
-Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes seven entrypoints (`awareness.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
+Preferred: install this repo once as a single package. The root `pi.extensions` manifest exposes eight entrypoints (`awareness.ts`, `guard.ts`, `lsp-diag.ts`, `lsp-nav.ts`, `orchestrator.ts`, `prompt-calibration.ts`, `telegram.ts`, `ui-changes.ts`) directly under `extensions/`, so `pi config` shows them as one group with clean filenames:
 
 ```bash
-pi install /home/farkaskid/Documents/development/pi-extensions
+pi install .
 ```
 
 Alternatively, each extension subpackage still installs standalone (its own `extensions/<name>/package.json` is untouched):
 
 ```bash
-pi install /home/farkaskid/Documents/development/pi-extensions/extensions/ui-changes
-pi install /home/farkaskid/Documents/development/pi-extensions/extensions/awareness
-pi install /home/farkaskid/Documents/development/pi-extensions/extensions/guard
-pi install /home/farkaskid/Documents/development/pi-extensions/extensions/lsp-diag
-pi install /home/farkaskid/Documents/development/pi-extensions/extensions/orchestrator
-pi install /home/farkaskid/Documents/development/pi-extensions/extensions/prompt-calibration
+pi install ./extensions/ui-changes
+pi install ./extensions/awareness
+pi install ./extensions/guard
+pi install ./extensions/lsp-diag
+pi install ./extensions/orchestrator
+pi install ./extensions/prompt-calibration
+pi install ./extensions/telegram
 ```
 
 Manage with `pi list`, `pi remove <source>`, `pi config` (enable/disable per resource).
