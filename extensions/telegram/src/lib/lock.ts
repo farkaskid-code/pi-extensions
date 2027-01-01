@@ -1,11 +1,11 @@
 /**
  * Single-poller lock: one bot polls from one session at a time.
- * First-wins — a session that cannot acquire the lock must not poll.
+ * Activation is manual: `/telegram activate` steals the lock via
+ * `acquirePollLockForce`; a session that is not the holder must not poll.
  * The lock is a small JSON file next to the config file
  * (`${configPath}.lock`, see `resolveLockPath` in config-io.ts).
  */
 
-export const LOCK_STALE_MS = 60_000;
 export const LOCK_HEARTBEAT_MS = 15_000;
 
 export interface PollLock {
@@ -45,21 +45,4 @@ export function parsePollLock(raw: unknown): PollLock | null {
   };
 }
 
-/**
- * True when the lock is stale: the holder's heartbeat is older than
- * `LOCK_STALE_MS`, or the holder process is no longer alive (`alive`).
- */
-export function isStale(lock: PollLock, now: number, alive: boolean): boolean {
-  return !alive || now - lock.heartbeatAt > LOCK_STALE_MS;
-}
 
-/** True when `pid` appears to be a live process (signal 0 probe). */
-export function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the process exists but belongs to another user.
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
